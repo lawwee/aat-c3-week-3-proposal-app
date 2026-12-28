@@ -33,3 +33,10 @@ export const events = pgTable("events", {
   error: text("error"),
   createdAt: createdAt(),
 });
+
+// One row per IP address, used by lib/login-limit.ts.
+export const loginAttempts = pgTable("login_attempts", {
+  ip: text("ip").primaryKey(),
+  failures: integer("failures").notNull(),
+  lastAttempt: timestamp("last_attempt", { withTimezone: true }).notNull().defaultNow(),
+});

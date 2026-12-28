@@ -1,8 +1,10 @@
-export default function Home() {
+import { requireUser } from "@/lib/auth";
+
+export default async function Home() {
+  await requireUser();
   return (
     <main>
       <h1>Koya Talent Proposals</h1>
-      <p><a href="/api/health">Check the database connection</a></p>
     </main>
   );
 }

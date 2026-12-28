@@ -1,11 +1,32 @@
 import type { ReactNode } from "react";
+import { getSession } from "@/lib/auth";
+import { logout } from "./login/actions";
 
 export const metadata = { title: "Koya Talent Proposals" };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const session = await getSession();
   return (
     <html lang="en">
-      <body style={{ fontFamily: "system-ui, sans-serif", margin: "2rem" }}>{children}</body>
+      <body style={{ fontFamily: "system-ui, sans-serif", margin: "2rem" }}>
+        {session && (
+          <header style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+            <span>Signed in as {session.role}</span>
+            <form action={logout}>
+              <button type="submit">Log out</button>
+            </form>
+          </header>
+        )}
+        {children}
+        <a
+          href="/api/health"
+          target="_blank"
+          rel="noreferrer"
+          style={{ position: "fixed", right: "1rem", bottom: "1rem", padding: "0.4rem 0.8rem", border: "1px solid #888", borderRadius: "0.3rem", color: "inherit", textDecoration: "none" }}
+        >
+          System health
+        </a>
+      </body>
     </html>
   );
 }

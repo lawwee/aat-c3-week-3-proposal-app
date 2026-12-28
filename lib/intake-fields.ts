@@ -1,0 +1,36 @@
+// The one list of intake fields. Keys match assets/intake-form-fields.md.
+// The form, details page and validation all read from here.
+type Field = {
+  key: string;
+  label: string;
+  type: "text" | "email" | "date" | "textarea";
+  required: boolean;
+  max: number;
+};
+
+export const FIELDS = [
+  { key: "client_name", label: "Client name", type: "text", required: true, max: 200 },
+  { key: "client_email", label: "Client email", type: "email", required: true, max: 254 },
+  { key: "company_name", label: "Company name", type: "text", required: true, max: 200 },
+  { key: "date_of_call", label: "Date of call", type: "date", required: true, max: 10 },
+  { key: "salesperson_name", label: "Salesperson name", type: "text", required: true, max: 200 },
+  { key: "client_needs_summary", label: "Summary of client's needs", type: "textarea", required: true, max: 5000 },
+  { key: "project_scope", label: "Project scope", type: "textarea", required: true, max: 5000 },
+  { key: "goals_and_objectives", label: "Goals and objectives", type: "textarea", required: false, max: 5000 },
+  { key: "recommended_services", label: "Recommended services or deliverables", type: "textarea", required: false, max: 5000 },
+  { key: "proposed_timeline", label: "Proposed timeline", type: "textarea", required: false, max: 1000 },
+  { key: "estimated_pricing", label: "Estimated pricing", type: "textarea", required: false, max: 1000 },
+] as const satisfies readonly Field[];
+
+export const SUPPORTING_MAX = 20_000;
+
+type FieldDef = (typeof FIELDS)[number];
+type RequiredKey = Extract<FieldDef, { required: true }>["key"];
+type OptionalKey = Extract<FieldDef, { required: false }>["key"];
+
+export type Intake = Record<RequiredKey, string> & Partial<Record<OptionalKey, string>>;
+export type FormKey = keyof Intake | "supporting_material";
+
+export function missingFields(intake: Intake) {
+  return FIELDS.filter((field) => !intake[field.key]);
+}

@@ -1,4 +1,5 @@
 import { integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type { Intake } from "../lib/intake-fields";
 
 export const status = pgEnum("proposal_status", [
   "draft", "pending_approval", "changes_requested", "approved", "send_failed", "sent",
@@ -9,7 +10,7 @@ const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull(
 export const proposals = pgTable("proposals", {
   id: uuid("id").primaryKey().defaultRandom(),
   status: status("status").notNull().default("draft"),
-  intake: jsonb("intake").$type<Record<string, string>>().notNull(),
+  intake: jsonb("intake").$type<Intake>().notNull(),
   supportingMaterial: text("supporting_material"),
   approvedSnapshot: jsonb("approved_snapshot"),
   shareToken: uuid("share_token").notNull().defaultRandom().unique(),

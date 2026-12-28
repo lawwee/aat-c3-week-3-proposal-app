@@ -1,0 +1,35 @@
+import { integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+
+export const status = pgEnum("proposal_status", [
+  "draft", "pending_approval", "changes_requested", "approved", "send_failed", "sent",
+]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const proposals = pgTable("proposals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  status: status("status").notNull().default("draft"),
+  intake: jsonb("intake").$type<Record<string, string>>().notNull(),
+  supportingMaterial: text("supporting_material"),
+  approvedSnapshot: jsonb("approved_snapshot"),
+  shareToken: uuid("share_token").notNull().defaultRandom().unique(),
+  createdAt: createdAt(),
+});
+
+// Append-only: the newest row per (proposal, key) is the current text.
+export const sectionVersions = pgTable("section_versions", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  proposalId: uuid("proposal_id").notNull().references(() => proposals.id),
+  key: text("key").notNull(),
+  content: text("content").notNull(),
+  createdAt: createdAt(),
+});
+
+export const events = pgTable("events", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  proposalId: uuid("proposal_id").references(() => proposals.id),
+  actor: text("actor").notNull(),
+  type: text("type").notNull(),
+  error: text("error"),
+  createdAt: createdAt(),
+});

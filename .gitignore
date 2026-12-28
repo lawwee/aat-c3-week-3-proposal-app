@@ -1,0 +1,13 @@
+# Secrets
+.env*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+node_modules/**/*
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Vercel
+.vercel/

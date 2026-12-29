@@ -14,6 +14,8 @@ export const proposals = pgTable("proposals", {
   supportingMaterial: text("supporting_material"),
   approvedSnapshot: jsonb("approved_snapshot"),
   shareToken: uuid("share_token").notNull().defaultRandom().unique(),
+  // Set while Claude is writing, so a second request cannot start.
+  generationStartedAt: timestamp("generation_started_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -23,6 +25,8 @@ export const sectionVersions = pgTable("section_versions", {
   proposalId: uuid("proposal_id").notNull().references(() => proposals.id),
   key: text("key").notNull(),
   content: text("content").notNull(),
+  // Fingerprint of the intake it was written from. See sectionHash in lib/proposal.ts.
+  inputHash: text("input_hash"),
   createdAt: createdAt(),
 });
 

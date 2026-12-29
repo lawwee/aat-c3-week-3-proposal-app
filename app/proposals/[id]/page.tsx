@@ -6,9 +6,19 @@ import { getDb } from "@/db";
 import { proposals } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { formatDate, formatStatus } from "@/lib/format";
+import { GENERATION_CLAIM_MS } from "@/lib/generate";
 import { FIELDS, missingFields } from "@/lib/intake-fields";
-import { updateProposal } from "../actions";
+import type { SectionKey } from "@/lib/prompt";
+import { SECTION_LABELS, assembleProposal, findGaps, outdatedSections } from "@/lib/proposal";
+import { claudeChangesLeft, loadSections } from "@/lib/section-store";
+import { editSection, generateProposal, reviseSection, updateOutdatedSections, updateProposal } from "../actions";
 import { ProposalForm } from "../form";
+import { ProposalView } from "../proposal-view";
+import { ClaudeButton } from "./claude-button";
+import { SectionControls } from "./section-controls";
+
+// Seconds. Applies to the actions that call Claude, which run from this page.
+export const maxDuration = 200;
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -36,6 +46,34 @@ export default async function ProposalPage({ params, searchParams }: Props) {
     );
   }
 
+  const current = await loadSections(id);
+  const document =
+    current &&
+    assembleProposal(intake, {
+      introduction: current.introduction.content,
+      project_scope: current.project_scope.content,
+      recommended_approach: current.recommended_approach.content,
+      deliverables: current.deliverables.content,
+    });
+  const gaps = document ? findGaps(document) : [];
+  const generating =
+    proposal.generationStartedAt !== null && Date.now() - proposal.generationStartedAt.getTime() < GENERATION_CLAIM_MS;
+  const canRevise = canEdit && current !== null && !generating;
+  const changesLeft = canRevise ? await claudeChangesLeft(id) : 0;
+  const outdated = canRevise ? outdatedSections(current, intake, supportingMaterial) : [];
+  const controls = canRevise
+    ? (key: SectionKey) => (
+        <SectionControls
+          label={SECTION_LABELS[key]}
+          content={current[key].content}
+          versionId={current[key].id}
+          changesLeft={changesLeft}
+          edit={editSection.bind(null, id, key)}
+          revise={reviseSection.bind(null, id, key)}
+        />
+      )
+    : undefined;
+
   const missing = missingFields(intake);
   const facts = FIELDS.filter((field) => field.type !== "textarea");
   const sections = FIELDS.filter((field) => field.type === "textarea" && intake[field.key]);
@@ -54,6 +92,49 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         {canEdit && <Link href={`/proposals/${id}?edit=1`} className="button">Edit</Link>}
       </div>
 
+      {document ? (
+        <>
+          {gaps.length > 0 && (
+            <section className="notice">
+              <p>{gaps.length === 1 ? "1 gap needs" : `${gaps.length} gaps need`} input before this can be approved</p>
+              {canRevise && (
+                <ul>
+                  <li>Timeline and pricing: add them to the intake with Edit. They fill in by themselves.</li>
+                  <li>Gaps in a section: add the detail to the intake, then update the section, or type it in with Edit text.</li>
+                </ul>
+              )}
+            </section>
+          )}
+          {generating && <p role="status">Claude is revising this proposal. Reload the page in a minute to see it.</p>}
+          {outdated.length > 0 && (
+            <section className="notice">
+              <p>
+                {outdated.some((key) => !current?.[key].inputHash) ? "The intake may have changed" : "The intake changed"} since
+                this was written: {outdated.map((key) => SECTION_LABELS[key]).join(", ")}
+              </p>
+              {changesLeft > 0 ? (
+                <ClaudeButton
+                  action={updateOutdatedSections.bind(null, id)}
+                  label={outdated.length === 1 ? `Update ${SECTION_LABELS[outdated[0]]}` : `Update ${outdated.length} sections`}
+                  pendingLabel="Updating..."
+                />
+              ) : (
+                <p>This proposal has no Claude changes left.</p>
+              )}
+              <div>If a section is still right, open Edit text and save it to clear this notice.</div>
+            </section>
+          )}
+          <ProposalView document={document} controls={controls} />
+        </>
+      ) : generating ? (
+        <p role="status">This proposal is being generated. Reload the page in a minute to see it.</p>
+      ) : (
+        canEdit && (
+          <ClaudeButton action={generateProposal.bind(null, id)} label="Generate proposal" pendingLabel="Generating..." />
+        )
+      )}
+
+      <h2 className="subheading">Intake details</h2>
       {missing.length > 0 && (
         <section className="notice">
           <p>Missing optional information</p>

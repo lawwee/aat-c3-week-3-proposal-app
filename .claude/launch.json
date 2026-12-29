@@ -1,0 +1,15 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev",
+      "runtimeExecutable": "powershell.exe",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "fnm env --shell powershell | Out-String | Invoke-Expression; npm run dev"
+      ],
+      "port": 3000
+    }
+  ]
+}

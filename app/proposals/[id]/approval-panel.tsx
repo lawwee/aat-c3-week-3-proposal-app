@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { COMMENT_MAX } from "@/lib/limits";
 import { useAction } from "./use-action";
 
@@ -8,10 +8,12 @@ export type ApprovalAction = {
   label: string;
   pendingLabel: string;
   action: (comment: string) => Promise<string | null>;
-  // With a comment, the button opens a form first.
+  // With a comment or a confirmation, the button opens a form first.
   comment?: { label: string; required: boolean };
+  confirm?: ReactNode;
   hint?: string;
   disabled?: boolean;
+  secondary?: boolean;
 };
 
 export function ApprovalPanel({ actions }: { actions: ApprovalAction[] }) {
@@ -34,24 +36,27 @@ export function ApprovalPanel({ actions }: { actions: ApprovalAction[] }) {
     if (form) start(form);
   }
 
-  if (form?.comment) {
+  if (form?.comment || form?.confirm) {
     return (
       <form className="section-form approval" onSubmit={onSubmit}>
-        <label>
-          {form.comment.label}{!form.comment.required && " (optional)"}
-          <textarea
-            autoFocus
-            rows={4}
-            required={form.comment.required}
-            maxLength={COMMENT_MAX}
-            value={comment}
-            readOnly={pending}
-            onChange={(event) => setComment(event.target.value)}
-          />
-        </label>
+        {form.confirm}
+        {form.comment && (
+          <label>
+            {form.comment.label}{!form.comment.required && " (optional)"}
+            <textarea
+              autoFocus
+              rows={4}
+              required={form.comment.required}
+              maxLength={COMMENT_MAX}
+              value={comment}
+              readOnly={pending}
+              onChange={(event) => setComment(event.target.value)}
+            />
+          </label>
+        )}
         {form.hint && <p className="hint">{form.hint}</p>}
         <div className="section-controls">
-          <button type="submit" className="button" disabled={pending || (form.comment.required && !comment.trim())}>
+          <button type="submit" className="button" disabled={pending || (form.comment?.required && !comment.trim())}>
             {pending ? form.pendingLabel : form.label}
           </button>
           <button type="button" disabled={pending} onClick={() => setOpen(null)}>Cancel</button>
@@ -68,11 +73,11 @@ export function ApprovalPanel({ actions }: { actions: ApprovalAction[] }) {
           <button
             key={item.label}
             type="button"
-            className={item.comment ? "button secondary" : "button"}
+            className={item.comment || item.secondary ? "button secondary" : "button"}
             disabled={pending || item.disabled}
             onClick={() => {
               clearError();
-              if (item.comment) setOpen(item.label);
+              if (item.comment || item.confirm) setOpen(item.label);
               else start(item);
             }}
           >

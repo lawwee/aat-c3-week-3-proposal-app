@@ -18,6 +18,15 @@ const EVENT_LABELS: Record<string, string> = {
   changes_requested: "Changes requested",
   reopened: "Reopened for editing",
   approval_withdrawn: "Approval withdrawn",
+  send_started: "Sending started",
+  sent: "Sent to the client",
+  send_failed: "Sending failed",
+  send_unconfirmed: "Delivery unconfirmed",
+  marked_sent: "Marked as sent",
+  marked_failed: "Marked as not sent",
+  start_send_failed: "Sending could not start",
+  record_sent_failed: "Saving the sent status failed",
+  record_failure_failed: "Saving the failed status failed",
 };
 
 export function EventHistory({ items }: { items: (typeof events.$inferSelect)[] }) {
@@ -32,6 +41,7 @@ export function EventHistory({ items }: { items: (typeof events.$inferSelect)[] 
               {type !== "proposal_generated" && details?.sections && `: ${details.sections.map((key) => SECTION_LABELS[key]).join(", ")}`}
             </div>
             <div className="hint">{formatStatus(actor)}, {formatDateTime(createdAt)}</div>
+            {details?.recipient && <div className="hint">To: {details.recipient}</div>}
             {comment && <blockquote>{comment}</blockquote>}
             {error && <div className="hint">Reason: {error}</div>}
           </li>

@@ -60,6 +60,21 @@ export function assembleProposal(intake: Intake, sections: Sections): ProposalDo
   };
 }
 
+// Splits text into the two formats Claude is asked for: paragraphs and "- "
+// bullets. Used by the page and the PDF.
+export function splitBlocks(text: string) {
+  const bullet = /^\s*[-*•]\s+/;
+  const blocks: { list: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const list = bullet.test(line);
+    const last = blocks.at(-1);
+    if (!line.trim()) blocks.push({ list: false, lines: [] });
+    else if (last?.lines.length && last.list === list) last.lines.push(line.replace(bullet, ""));
+    else blocks.push({ list, lines: [line.replace(bullet, "")] });
+  }
+  return blocks.filter((block) => block.lines.length > 0);
+}
+
 // Also matches markers mistyped by hand, such as "[needs input goals".
 export const GAP_PATTERN = /(\[\s*NEEDS\s+INPUT[^\]\n]*\]?)/i;
 
@@ -80,9 +95,15 @@ export type ApprovedSnapshot = {
   document: ProposalDocument;
   clientName: string;
   clientEmail: string;
+  // Missing in approvals from before this was added.
+  companyName?: string;
 };
 
 const ALL_SECTIONS = sectionKeySchema.options;
+
+// Identifies what the salesperson agreed to send.
+export const snapshotFingerprint = (snapshot: ApprovedSnapshot) =>
+  createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 
 // The intake details Claude writes from. A change to one makes the sections in
 // `outdates` outdated. Those in `check` could mention it too, so people are told
@@ -120,7 +141,7 @@ export function changedFields(section: SectionKey, before: SectionInputs, now: S
 
 // Extra facts stored with an event. A confirmation keeps the exact section
 // version and the intake details it was confirmed against.
-export type EventDetails = { sections?: SectionKey[]; versionId?: number; inputs?: SectionInputs };
+export type EventDetails = { sections?: SectionKey[]; versionId?: number; inputs?: SectionInputs; recipient?: string; messageId?: string };
 
 export type Confirmation = { inputs: SectionInputs; actor: string; createdAt: Date };
 export type CurrentSections = Record<

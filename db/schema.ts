@@ -3,7 +3,7 @@ import type { Intake } from "../lib/intake-fields";
 import type { ApprovedSnapshot, EventDetails, SectionInputs } from "../lib/proposal";
 
 export const status = pgEnum("proposal_status", [
-  "draft", "pending_approval", "changes_requested", "approved", "send_failed", "sent",
+  "draft", "pending_approval", "changes_requested", "approved", "sending", "send_failed", "sent",
 ]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();

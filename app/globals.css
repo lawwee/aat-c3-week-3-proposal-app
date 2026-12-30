@@ -57,7 +57,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.badge.pending_approval, .badge.changes_requested { background: #fdf0d2; color: #7a4d00; }
+.badge.pending_approval, .badge.changes_requested, .badge.sending { background: #fdf0d2; color: #7a4d00; }
 .badge.approved, .badge.sent { background: #dcf2e3; color: #1c6137; }
 .badge.send_failed { background: #fbe0e0; color: #9b1c1c; }
 
@@ -152,3 +152,8 @@
 .document .versions li { margin-top: 0.75rem; padding: 0.75rem; border-radius: 0.5rem; background: #f4f6f8; }
 .document .versions p { margin: 0.25rem 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Sending */
+.email-check { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0; }
+.email-check dt { color: #5f6b76; }
+.email-check dd { margin: 0; overflow-wrap: anywhere; }

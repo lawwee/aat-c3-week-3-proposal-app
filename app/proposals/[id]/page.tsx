@@ -5,6 +5,8 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { events, sectionVersions } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
+import { latestAttempt } from "@/lib/delivery";
+import { clientEmail, emailSettings } from "@/lib/email";
 import { formatDate, formatDateTime, formatStatus } from "@/lib/format";
 import { FIELDS, missingFields } from "@/lib/intake-fields";
 import type { SectionKey } from "@/lib/prompt";
@@ -17,8 +19,10 @@ import {
   describeChange,
   proposalFingerprint,
   sectionInputs,
+  snapshotFingerprint,
   submissionProblems,
 } from "@/lib/proposal";
+import { clientPath, isShared } from "@/lib/share";
 import { claudeChangesLeft, isClaimed, loadProposal, loadSections } from "@/lib/section-store";
 import { canStart, isEditable } from "@/lib/status";
 import {
@@ -31,6 +35,7 @@ import {
   updateProposal,
 } from "../actions";
 import { approveProposal, reopenProposal, requestChanges, submitProposal, withdrawApproval } from "../approval-actions";
+import { markNotSent, markSent, sendProposal } from "../delivery-actions";
 import { EventHistory } from "../event-history";
 import { ProposalForm } from "../form";
 import { ProposalView } from "../proposal-view";
@@ -63,7 +68,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
   const proposal = await loadProposal(id);
   if (!proposal) notFound();
 
-  const { intake, supportingMaterial, status, createdAt, approvedSnapshot } = proposal;
+  const { intake, supportingMaterial, status, createdAt, approvedSnapshot, shareToken } = proposal;
   const canEdit = role === "salesperson" && isEditable(status);
 
   if (canEdit && (await searchParams).edit) {
@@ -98,7 +103,48 @@ export default async function ProposalPage({ params, searchParams }: Props) {
   const sentBack = history.find(({ type }) => type in SENT_BACK);
   const feedback = isEditable(status) && sentBack?.comment ? sentBack : null;
 
+  const attempt = status === "sending" ? latestAttempt(history) : null;
+  const settings = emailSettings();
+  const appUrl = "missing" in settings ? null : settings.appUrl;
+  // Why the last attempt failed, or was left unconfirmed.
+  const problem = history.find(({ type }) => type === (status === "sending" ? "send_unconfirmed" : "send_failed") || type === "marked_failed" || type === "send_started");
+
   const actions: ApprovalAction[] = [];
+  if (role === "salesperson" && approvedSnapshot && canStart("start_send", status)) {
+    const email = appUrl && clientEmail(approvedSnapshot, intake.company_name, shareToken, appUrl);
+    actions.push({
+      label: status === "send_failed" ? "Try again" : "Send to client",
+      pendingLabel: "Sending...",
+      action: sendProposal.bind(null, id, snapshotFingerprint(approvedSnapshot)),
+      confirm: email ? (
+        <>
+          <p><strong>Send this proposal to {email.name}?</strong></p>
+          <dl className="email-check">
+            <dt>To</dt><dd>{email.to}</dd>
+            <dt>Subject</dt><dd>{email.subject}</dd>
+            <dt>Link</dt><dd>{email.link}</dd>
+          </dl>
+          {["localhost", "127.0.0.1"].includes(appUrl.hostname) && (
+            <p className="error">APP_URL points to this computer, so the client will not be able to open the link.</p>
+          )}
+        </>
+      ) : undefined,
+      hint: "Once it is sent, the proposal cannot be edited or reopened.",
+    });
+  }
+  if (role === "salesperson" && attempt?.unconfirmed) {
+    actions.push(
+      { label: "Mark as sent", pendingLabel: "Saving...", action: markSent.bind(null, id, attempt.id) },
+      {
+        label: "Mark as not sent",
+        pendingLabel: "Saving...",
+        action: markNotSent.bind(null, id, attempt.id),
+        secondary: true,
+        confirm: <p><strong>Are you sure the email is not in Gmail&apos;s Sent folder?</strong></p>,
+        hint: "You will be able to send it again. If the first email did go out, the client will get it twice.",
+      },
+    );
+  }
   if (canRevise) {
     actions.push({
       label: "Submit for approval",
@@ -179,10 +225,13 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         <div>
           <h1>Proposal for {intake.company_name}</h1>
           <div className="meta">
-            <span className={`badge ${status}`}>{formatStatus(status)}</span>
+            <span className={`badge ${status}`}>{attempt?.unconfirmed ? "Delivery unconfirmed" : formatStatus(status)}</span>
             <span>Created {formatDate(createdAt)}</span>
           </div>
         </div>
+        {approvedSnapshot && isShared(status) && (
+          <a href={clientPath(shareToken)} target="_blank" rel="noreferrer" className="button secondary">Open client page</a>
+        )}
         {canEdit && <Link href={`/proposals/${id}?edit=1`} className="button">Edit</Link>}
       </div>
 
@@ -190,6 +239,29 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         <section className="notice">
           <p>{SENT_BACK[feedback.type]}</p>
           <blockquote>{feedback.comment}</blockquote>
+        </section>
+      )}
+
+      {status === "send_failed" && (
+        <section className="notice">
+          <p>The email was not sent</p>
+          <div>{problem?.type === "send_failed" ? problem.comment : "It was marked as not sent."}</div>
+        </section>
+      )}
+      {status === "sending" && !attempt?.unconfirmed && (
+        <p role="status">This proposal is being sent. Reload the page in a minute to see the result.</p>
+      )}
+      {attempt?.unconfirmed && (
+        <section className="notice">
+          <p>Delivery unconfirmed</p>
+          <div>
+            {problem?.type === "send_unconfirmed" ? problem.comment : "Sending stopped before a result was saved."} It will not be
+            sent again automatically.
+          </div>
+          <div>
+            {role === "salesperson" ? "Check" : "The salesperson needs to check"} the Sent folder in Gmail for an email to{" "}
+            {approvedSnapshot?.clientEmail} with the subject &quot;Proposal for {approvedSnapshot?.companyName ?? intake.company_name}&quot;.
+          </div>
         </section>
       )}
 

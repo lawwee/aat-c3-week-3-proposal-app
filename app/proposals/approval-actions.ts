@@ -45,6 +45,7 @@ export async function approveProposal(id: string, fingerprint: string): Promise<
         document: assembleProposal(intake, currentTexts(current)),
         clientName: intake.client_name,
         clientEmail: intake.client_email,
+        companyName: intake.company_name,
       },
     }),
   );

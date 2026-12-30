@@ -1,7 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -11,15 +11,17 @@ import { requireRole } from "@/lib/auth";
 import { GenerationError, generateSections, reviseSections } from "@/lib/generate";
 import { parseIntake, type FieldErrors } from "@/lib/intake";
 import { INSTRUCTION_MAX, SECTION_MAX } from "@/lib/limits";
-import { sectionKeySchema, type SectionKey, type Sections } from "@/lib/prompt";
-import { outdatedSections, sectionHash, type CurrentSections } from "@/lib/proposal";
-import { claimIsFree, loadSections, runClaudeJob } from "@/lib/section-store";
+import { sectionKeySchema, type SectionKey } from "@/lib/prompt";
+import { checkSections, currentTexts, isFlagged, proposalFingerprint, sectionInputs } from "@/lib/proposal";
+import { claimIsFree, isClaimed, isUnchanged, loadProposal, loadSections, runClaudeJob } from "@/lib/section-store";
+import type { Role } from "@/lib/session";
+import { EDITABLE, MOVED_ON, isEditable } from "@/lib/status";
 
 export type FormState = { message: string; errors: FieldErrors } | null;
 
 const INVALID = "Please fix the highlighted fields.";
 const SAVE_FAILED = "Could not save. Your text is still here; please try again.";
-const NOT_EDITABLE = "This proposal can no longer be edited because it is not a draft.";
+const NOT_EDITABLE = "This proposal is locked and can no longer be edited.";
 
 export async function createProposal(_previous: FormState, formData: FormData): Promise<FormState> {
   const { role } = await requireRole("salesperson");
@@ -54,19 +56,19 @@ export async function updateProposal(id: string, _previous: FormState, formData:
 
   try {
     const db = getDb();
-    const isDraft = and(eq(proposals.id, id), eq(proposals.status, "draft"));
-    // The draft check is in both statements, so a proposal that has moved on
+    const canEdit = and(eq(proposals.id, id), inArray(proposals.status, EDITABLE));
+    // The status check is in both statements, so a proposal that has moved on
     // is not changed and no event is logged for it.
     const [updated] = await db.batch([
       db
         .update(proposals)
         // Clearing the claim discards a generation that is using the old intake.
         .set({ intake: parsed.intake, supportingMaterial: parsed.supportingMaterial, generationStartedAt: null })
-        .where(isDraft)
+        .where(canEdit)
         .returning({ id: proposals.id }),
       db.execute(sql`
         insert into ${events} (proposal_id, actor, type)
-        select ${proposals.id}, ${role}, 'proposal_updated' from ${proposals} where ${isDraft}
+        select ${proposals.id}, ${role}, 'proposal_updated' from ${proposals} where ${canEdit}
       `),
     ]);
     if (updated.length === 0) return { message: NOT_EDITABLE, errors: {} };
@@ -79,6 +81,7 @@ export async function updateProposal(id: string, _previous: FormState, formData:
 
 // The actions below return a message to show, or null on success.
 const NOT_FOUND = "This proposal does not exist.";
+const CLAUDE_BUSY = "Claude is working on this proposal. Reload the page in a minute.";
 
 export async function generateProposal(id: string): Promise<string | null> {
   const { role } = await requireRole("salesperson");
@@ -101,19 +104,23 @@ export async function generateProposal(id: string): Promise<string | null> {
   redirect(`/proposals/${id}`);
 }
 
-// Rewrites the sections whose intake details changed, in one Claude call.
-export async function updateOutdatedSections(id: string): Promise<string | null> {
+// Rewrites the chosen sections in one Claude call. Any that no intake change
+// could have affected are left alone.
+export async function updateOutdatedSections(id: string, keys: SectionKey[]): Promise<string | null> {
   const { role } = await requireRole("salesperson");
-  if (!z.guid().safeParse(id).success) return NOT_FOUND;
+  const chosen = sectionList.safeParse(keys);
+  if (!z.guid().safeParse(id).success || !chosen.success) return NOT_FOUND;
 
   const message = await runClaudeJob(id, role, {
     kind: "revise",
     event: "sections_updated",
     write: async ({ intake, supportingMaterial }) => {
       const current = await requireSections(id);
-      const keys = outdatedSections(current, intake, supportingMaterial);
-      if (keys.length === 0) return "Every section already matches the intake. Reload the page to see the latest text.";
-      return reviseSections(intake, supportingMaterial, contents(current), keys, null);
+      const flagged = checkSections(current, sectionInputs(intake, supportingMaterial))
+        .filter((check) => isFlagged(check) && chosen.data.includes(check.key))
+        .map(({ key }) => key);
+      if (flagged.length === 0) return "These sections already match the intake. Reload the page to see the latest text.";
+      return reviseSections(intake, supportingMaterial, currentTexts(current), flagged, null);
     },
   });
   if (!message) revalidatePath(`/proposals/${id}`);
@@ -130,50 +137,76 @@ export async function reviseSection(id: string, key: SectionKey, instruction: st
     kind: "revise",
     event: "section_revised",
     write: async ({ intake, supportingMaterial }) =>
-      reviseSections(intake, supportingMaterial, contents(await requireSections(id)), [key], parsed.data),
+      reviseSections(intake, supportingMaterial, currentTexts(await requireSections(id)), [key], parsed.data),
   });
   if (!message) revalidatePath(`/proposals/${id}`);
   return message;
+}
+
+// Records that flagged sections are still accurate for the current intake.
+// `fingerprint` is what the salesperson was looking at when they confirmed.
+export async function confirmSections(id: string, fingerprint: string, keys: SectionKey[]): Promise<string | null> {
+  const { role } = await requireRole("salesperson");
+  const chosen = sectionList.safeParse(keys);
+  if (!z.guid().safeParse(id).success || !chosen.success) return NOT_FOUND;
+
+  try {
+    const [proposal, current] = await Promise.all([loadProposal(id), loadSections(id)]);
+    if (!proposal || !current) return NOT_FOUND;
+    const { intake, supportingMaterial } = proposal;
+    if (!isEditable(proposal.status)) return NOT_EDITABLE;
+    if (isClaimed(proposal)) return CLAUDE_BUSY;
+    if (proposalFingerprint(intake, supportingMaterial, current) !== fingerprint) return MOVED_ON;
+
+    const inputs = sectionInputs(intake, supportingMaterial);
+    const confirmed = checkSections(current, inputs).filter((check) => isFlagged(check) && chosen.data.includes(check.key));
+    if (confirmed.length === 0) return "These sections are already up to date. Reload the page.";
+    const rows = confirmed.map(({ key }) => {
+      const details = { sections: [key], versionId: current[key].id, inputs };
+      return sql`(${JSON.stringify(details)}::jsonb)`;
+    });
+
+    const db = getDb();
+    const [, saved] = await db.batch([
+      // Locks the row, so nothing can change between these statements.
+      db.select({ id: proposals.id }).from(proposals).where(eq(proposals.id, id)).for("update"),
+      db.execute(sql`
+        insert into ${events} (proposal_id, actor, type, details)
+        select ${proposals.id}, ${role}, 'section_confirmed', item.details
+        from ${proposals} cross join (values ${sql.join(rows, sql`, `)}) as item (details)
+        where ${and(eq(proposals.id, id), inArray(proposals.status, EDITABLE), claimIsFree(), isUnchanged(proposal, current))}
+          and not exists (
+            select 1 from ${events} as earlier
+            where earlier.proposal_id = ${id} and earlier.type = 'section_confirmed' and earlier.details = item.details
+          )
+        returning id
+      `),
+    ]);
+    if (saved.rows.length === 0) return MOVED_ON;
+  } catch (error) {
+    console.error(`Confirming sections of proposal ${id} failed`, error);
+    return "Could not save your confirmation. Please try again.";
+  }
+  revalidatePath(`/proposals/${id}`);
+  return null;
 }
 
 // Saves text typed by the salesperson. `versionId` is the version they started
 // from, so an edit cannot overwrite newer text they have not seen.
 export async function editSection(id: string, key: SectionKey, versionId: number, text: string): Promise<string | null> {
   const { role } = await requireRole("salesperson");
-  if (!z.guid().safeParse(id).success || !sectionKeySchema.safeParse(key).success || !z.int32().safeParse(versionId).success) {
-    return NOT_FOUND;
-  }
+  if (!isSectionVersion(id, key, versionId)) return NOT_FOUND;
   const parsed = z.string().trim().min(1).max(SECTION_MAX).safeParse(text);
   if (!parsed.success) return `Enter between 1 and ${SECTION_MAX.toLocaleString("en")} characters.`;
 
   try {
-    const db = getDb();
-    const [proposal] = await db.select().from(proposals).where(eq(proposals.id, id));
+    const proposal = await loadProposal(id);
     if (!proposal) return NOT_FOUND;
-    if (proposal.status !== "draft") return NOT_EDITABLE;
-
+    if (!isEditable(proposal.status)) return NOT_EDITABLE;
     // A person has reviewed the text, so it counts as matching the intake they saw.
-    const hash = sectionHash(key, proposal.intake, proposal.supportingMaterial);
-    const canSave = and(
-      eq(proposals.id, id),
-      eq(proposals.status, "draft"),
-      claimIsFree(),
-      sql`(select max(id) from ${sectionVersions} where proposal_id = ${id} and key = ${key}) = ${versionId}`,
-    );
-    const [, , saved] = await db.batch([
-      // Locks the row, so Claude cannot start between these statements.
-      db.select({ id: proposals.id }).from(proposals).where(eq(proposals.id, id)).for("update"),
-      db.execute(sql`
-        insert into ${events} (proposal_id, actor, type)
-        select ${proposals.id}, ${role}, 'section_edited' from ${proposals} where ${canSave}
-      `),
-      db.execute(sql`
-        insert into ${sectionVersions} (proposal_id, key, content, input_hash)
-        select ${proposals.id}, ${key}, ${parsed.data}, ${hash} from ${proposals} where ${canSave}
-        returning id
-      `),
-    ]);
-    if (saved.rows.length === 0) {
+    const inputs = JSON.stringify(sectionInputs(proposal.intake, proposal.supportingMaterial));
+    const saved = await addVersion(id, key, versionId, role, "section_edited", sql`select ${parsed.data}::text, ${inputs}::jsonb`);
+    if (!saved) {
       return "This section changed, or Claude is working on it, so your text was not saved. Copy your text, then reload the page.";
     }
   } catch (error) {
@@ -184,12 +217,64 @@ export async function editSection(id: string, key: SectionKey, versionId: number
   return null;
 }
 
+// Makes an older version current again. The copy keeps the intake details the
+// old text was written from, so it is still outdated if they have changed.
+export async function restoreSection(id: string, key: SectionKey, versionId: number, oldVersionId: number): Promise<string | null> {
+  const { role } = await requireRole("salesperson");
+  if (!isSectionVersion(id, key, versionId) || !isSectionVersion(id, key, oldVersionId)) return NOT_FOUND;
+
+  try {
+    const proposal = await loadProposal(id);
+    if (!proposal) return NOT_FOUND;
+    if (!isEditable(proposal.status)) return NOT_EDITABLE;
+    const saved = await addVersion(
+      id, key, versionId, role, "section_restored",
+      sql`select content, inputs from ${sectionVersions}
+        where id = ${oldVersionId} and id <> ${versionId} and proposal_id = ${id} and key = ${key}`,
+    );
+    if (!saved) return MOVED_ON;
+  } catch (error) {
+    console.error(`Restoring ${key} of proposal ${id} failed`, error);
+    return "Could not restore this version. Please try again.";
+  }
+  revalidatePath(`/proposals/${id}`);
+  return null;
+}
+
+// Adds a section version and its event together, but only if the proposal can be
+// edited, Claude is not working on it, and `versionId` is still the newest.
+// `source` selects the new content and inputs.
+async function addVersion(id: string, key: SectionKey, versionId: number, role: Role, event: string, source: SQL) {
+  const db = getDb();
+  const details = JSON.stringify({ sections: [key] });
+  const [, saved] = await db.batch([
+    // Locks the row, so nothing can change between these statements.
+    db.select({ id: proposals.id }).from(proposals).where(eq(proposals.id, id)).for("update"),
+    db.execute(sql`
+      with added as (
+        insert into ${sectionVersions} (proposal_id, key, content, inputs)
+        select ${proposals.id}, ${key}, source.content, source.inputs
+        from ${proposals} cross join (${source}) as source (content, inputs)
+        where ${and(eq(proposals.id, id), inArray(proposals.status, EDITABLE), claimIsFree())}
+          and (select max(id) from ${sectionVersions} where proposal_id = ${id} and key = ${key}) = ${versionId}
+        returning proposal_id
+      )
+      insert into ${events} (proposal_id, actor, type, details)
+      select added.proposal_id, ${role}, ${event}, ${details}::jsonb from added
+      returning id
+    `),
+  ]);
+  return saved.rows.length === 1;
+}
+
+const sectionList = z.array(sectionKeySchema).min(1).max(sectionKeySchema.options.length);
+
+function isSectionVersion(id: string, key: SectionKey, versionId: number) {
+  return z.guid().safeParse(id).success && sectionKeySchema.safeParse(key).success && z.int32().safeParse(versionId).success;
+}
+
 async function requireSections(id: string) {
   const current = await loadSections(id);
   if (!current) throw new Error("The proposal is missing a section");
   return current;
-}
-
-function contents(current: CurrentSections) {
-  return Object.fromEntries(Object.entries(current).map(([key, { content }]) => [key, content])) as Sections;
 }

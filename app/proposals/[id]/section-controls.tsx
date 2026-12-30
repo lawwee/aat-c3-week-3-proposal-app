@@ -1,8 +1,8 @@
 "use client";
 
-import { unstable_rethrow } from "next/navigation";
-import { useState, useTransition, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { INSTRUCTION_MAX, SECTION_MAX } from "@/lib/limits";
+import { useAction } from "./use-action";
 
 type Props = {
   label: string;
@@ -17,32 +17,21 @@ export function SectionControls({ label, content, versionId, changesLeft, edit, 
   // Keeps the version the edit started from, even if the page refreshes.
   const [open, setOpen] = useState<{ mode: "edit" | "revise"; versionId: number } | null>(null);
   const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const { error, pending, run, clearError } = useAction();
 
   function show(mode: "edit" | "revise") {
     setOpen({ mode, versionId });
     setText(mode === "edit" ? content : "");
-    setError(null);
+    clearError();
   }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!open || pending) return;
-    setError(null);
-    startTransition(async () => {
-      let message: string | null;
-      try {
-        message = await (open.mode === "edit" ? edit(open.versionId, text) : revise(text));
-      } catch (error) {
-        unstable_rethrow(error); // Redirects also arrive as errors.
-        message = "Lost the connection to the server. Copy your text, then reload the page to see whether it was saved.";
-      }
-      startTransition(() => {
-        setError(message);
-        if (!message) setOpen(null);
-      });
-    });
+    if (!open) return;
+    run(
+      () => (open.mode === "edit" ? edit(open.versionId, text) : revise(text)),
+      () => setOpen(null),
+    );
   }
 
   if (!open) {
@@ -85,7 +74,7 @@ export function SectionControls({ label, content, versionId, changesLeft, edit, 
         </button>
         <button type="button" disabled={pending} onClick={() => setOpen(null)}>Cancel</button>
       </div>
-      <div role="alert" className="error">{!pending && error}</div>
+      <div role="alert" className="error">{error}</div>
     </form>
   );
 }

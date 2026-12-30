@@ -1,5 +1,6 @@
 import { integer, jsonb, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { Intake } from "../lib/intake-fields";
+import type { ApprovedSnapshot, EventDetails, SectionInputs } from "../lib/proposal";
 
 export const status = pgEnum("proposal_status", [
   "draft", "pending_approval", "changes_requested", "approved", "send_failed", "sent",
@@ -12,7 +13,7 @@ export const proposals = pgTable("proposals", {
   status: status("status").notNull().default("draft"),
   intake: jsonb("intake").$type<Intake>().notNull(),
   supportingMaterial: text("supporting_material"),
-  approvedSnapshot: jsonb("approved_snapshot"),
+  approvedSnapshot: jsonb("approved_snapshot").$type<ApprovedSnapshot>(),
   shareToken: uuid("share_token").notNull().defaultRandom().unique(),
   // Set while Claude is writing, so a second request cannot start.
   generationStartedAt: timestamp("generation_started_at", { withTimezone: true }),
@@ -25,8 +26,8 @@ export const sectionVersions = pgTable("section_versions", {
   proposalId: uuid("proposal_id").notNull().references(() => proposals.id),
   key: text("key").notNull(),
   content: text("content").notNull(),
-  // Fingerprint of the intake it was written from. See sectionHash in lib/proposal.ts.
-  inputHash: text("input_hash"),
+  // The intake details it was written from. Null for text older than this column.
+  inputs: jsonb("inputs").$type<SectionInputs>(),
   createdAt: createdAt(),
 });
 
@@ -36,6 +37,8 @@ export const events = pgTable("events", {
   actor: text("actor").notNull(),
   type: text("type").notNull(),
   error: text("error"),
+  comment: text("comment"),
+  details: jsonb("details").$type<EventDetails>(),
   createdAt: createdAt(),
 });
 

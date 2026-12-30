@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { formatDate } from "./format";
-import type { Intake } from "./intake-fields";
+import { FIELDS, type Intake } from "./intake-fields";
 import { sectionKeySchema, type SectionKey, type Sections } from "./prompt";
 
 export type ProposalDocument = {
@@ -60,10 +60,12 @@ export function assembleProposal(intake: Intake, sections: Sections): ProposalDo
   };
 }
 
-export const GAP_PATTERN = /(\[NEEDS INPUT:[^\]]*\])/;
+// Also matches markers mistyped by hand, such as "[needs input goals".
+export const GAP_PATTERN = /(\[\s*NEEDS\s+INPUT[^\]\n]*\]?)/i;
 
 export function findGaps(document: ProposalDocument) {
-  return document.sections.flatMap((section) => section.text.match(new RegExp(GAP_PATTERN, "g")) ?? []);
+  const texts = [document.title, document.preparedBy, ...document.sections.map((section) => section.text)];
+  return texts.flatMap((text) => text.match(new RegExp(GAP_PATTERN, "gi")) ?? []);
 }
 
 export const SECTION_LABELS: Record<SectionKey, string> = {
@@ -73,22 +75,128 @@ export const SECTION_LABELS: Record<SectionKey, string> = {
   deliverables: "Deliverables",
 };
 
-// Fingerprint of the intake details a section depends on. Details that code
-// copies into the document, such as pricing, are left out: they never make
-// Claude's text out of date.
-export function sectionHash(key: SectionKey, intake: Intake, supportingMaterial: string | null) {
-  const inputs = [
-    intake.company_name,
-    intake.client_needs_summary,
-    intake.project_scope,
-    supportingMaterial,
-    (key === "introduction" ? intake.goals_and_objectives : intake.recommended_services) ?? null,
-  ];
-  return createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
+// What the approver signed off. Only this is ever sent to the client.
+export type ApprovedSnapshot = {
+  document: ProposalDocument;
+  clientName: string;
+  clientEmail: string;
+};
+
+const ALL_SECTIONS = sectionKeySchema.options;
+
+// The intake details Claude writes from. A change to one makes the sections in
+// `outdates` outdated. Those in `check` could mention it too, so people are told
+// to read them, but they do not block submission. Price, timeline, names, email
+// and date are not here because code adds them to the document.
+const INPUT_FIELDS = {
+  company_name: { outdates: ALL_SECTIONS, check: [] },
+  client_needs_summary: { outdates: ["introduction"], check: [] },
+  goals_and_objectives: { outdates: ["introduction"], check: [] },
+  recommended_services: { outdates: ["deliverables"], check: ["project_scope", "recommended_approach"] },
+  project_scope: { outdates: ["project_scope"], check: ["recommended_approach", "deliverables"] },
+  supporting_material: { outdates: ALL_SECTIONS, check: [] },
+} satisfies Record<string, { outdates: SectionKey[]; check: SectionKey[] }>;
+type InputField = keyof typeof INPUT_FIELDS;
+type Effect = "outdates" | "check";
+export type SectionInputs = Record<InputField, string | null>;
+
+export function sectionInputs(intake: Intake, supportingMaterial: string | null): SectionInputs {
+  return {
+    company_name: intake.company_name,
+    client_needs_summary: intake.client_needs_summary,
+    goals_and_objectives: intake.goals_and_objectives ?? null,
+    recommended_services: intake.recommended_services ?? null,
+    project_scope: intake.project_scope,
+    supporting_material: supportingMaterial,
+  };
 }
 
-export type CurrentSections = Record<SectionKey, { id: number; content: string; inputHash: string | null }>;
+// Labels of the fields that differ and matter to this section.
+export function changedFields(section: SectionKey, before: SectionInputs, now: SectionInputs, effects: Effect[] = ["outdates"]) {
+  return (Object.keys(INPUT_FIELDS) as InputField[])
+    .filter((field) => before[field] !== now[field] && effects.some((effect) => (INPUT_FIELDS[field][effect] as SectionKey[]).includes(section)))
+    .map((field) => FIELDS.find(({ key }) => key === field)?.label ?? "Supporting material");
+}
 
-export function outdatedSections(current: CurrentSections, intake: Intake, supportingMaterial: string | null) {
-  return sectionKeySchema.options.filter((key) => current[key].inputHash !== sectionHash(key, intake, supportingMaterial));
+// Extra facts stored with an event. A confirmation keeps the exact section
+// version and the intake details it was confirmed against.
+export type EventDetails = { sections?: SectionKey[]; versionId?: number; inputs?: SectionInputs };
+
+export type Confirmation = { inputs: SectionInputs; actor: string; createdAt: Date };
+export type CurrentSections = Record<
+  SectionKey,
+  // Confirmations of this version, newest first.
+  { id: number; content: string; inputs: SectionInputs | null; confirmations: Confirmation[] }
+>;
+
+export type SectionCheck = {
+  key: SectionKey;
+  // "confirmed": the intake changed, but a person said the text is still accurate.
+  state: "current" | "confirmed" | "outdated";
+  // What changed. Null if the section was written before this was tracked.
+  changed: string[] | null;
+  confirmation?: Confirmation;
+  // Changed fields the text might also mention, until it is rewritten or
+  // confirmed. Only a reminder to read it.
+  worthChecking: string[];
+};
+
+export function checkSections(current: CurrentSections, inputs: SectionInputs): SectionCheck[] {
+  return sectionKeySchema.options.map((key) => {
+    const { inputs: written, confirmations } = current[key];
+    // Every intake this version was written from or confirmed against, newest first.
+    const known = [...confirmations.map((item) => item.inputs), ...(written ? [written] : [])];
+    const matches = (item: SectionInputs, effects: Effect[]) => changedFields(key, item, inputs, effects).length === 0;
+    const changedSince = (effect: Effect) =>
+      known.some((item) => matches(item, [effect])) ? [] : known[0] && changedFields(key, known[0], inputs, [effect]);
+
+    const outdatedBy = changedSince("outdates") ?? null;
+    const worthChecking = changedSince("check") ?? [];
+    if (outdatedBy?.length !== 0) return { key, state: "outdated", changed: outdatedBy, worthChecking };
+
+    // Whatever changed since it was written and is no longer flagged was confirmed.
+    const settled: Effect[] = worthChecking.length > 0 ? ["outdates"] : ["outdates", "check"];
+    const changed = written && changedFields(key, written, inputs, settled);
+    if (changed?.length === 0) return { key, state: "current", changed, worthChecking };
+    const confirmation = confirmations.find((item) => matches(item.inputs, settled)) ?? confirmations[0];
+    return { key, state: "confirmed", changed, confirmation, worthChecking };
+  });
+}
+
+// Sections that a person can bring up to date, by updating or confirming them.
+export const isFlagged = ({ state, worthChecking }: SectionCheck) => state === "outdated" || worthChecking.length > 0;
+
+export const describeChange = (changed: string[] | null) =>
+  changed ? `${changed.join(", ")} changed` : "written before changes were tracked";
+
+export function currentTexts(current: CurrentSections): Sections {
+  return {
+    introduction: current.introduction.content,
+    project_scope: current.project_scope.content,
+    recommended_approach: current.recommended_approach.content,
+    deliverables: current.deliverables.content,
+  };
+}
+
+// Everything that must be fixed before the proposal can be submitted.
+export function submissionProblems(intake: Intake, supportingMaterial: string | null, current: CurrentSections | null) {
+  if (!current) return ["The proposal has not been generated, or a section is missing."];
+  const gaps = findGaps(assembleProposal(intake, currentTexts(current)));
+  const outdated = checkSections(current, sectionInputs(intake, supportingMaterial)).filter(({ state }) => state === "outdated");
+  return [
+    ...[...new Set(gaps)].map((gap) => `Missing: ${gap}`),
+    ...outdated.map(({ key, changed }) => `${SECTION_LABELS[key]} is out of date (${describeChange(changed)})`),
+  ];
+}
+
+// Identifies exactly what a person is looking at, so an action from an old tab
+// cannot apply to a version they have not seen.
+export function proposalFingerprint(intake: Intake, supportingMaterial: string | null, current: CurrentSections) {
+  const seen = [
+    FIELDS.map(({ key }) => intake[key] ?? null),
+    supportingMaterial,
+    sectionKeySchema.options.map((key) => current[key].id),
+    assembleProposal(intake, currentTexts(current)),
+  ];
+  return createHash("sha256").update(JSON.stringify(seen)).digest("hex");
 }

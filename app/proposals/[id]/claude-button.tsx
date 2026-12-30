@@ -2,6 +2,7 @@
 
 import { unstable_rethrow } from "next/navigation";
 import { startTransition, useActionState } from "react";
+import { trackAction } from "../live-updates";
 
 type Props = {
   action: () => Promise<string | null>;
@@ -12,7 +13,7 @@ type Props = {
 export function ClaudeButton({ action, label, pendingLabel }: Props) {
   const [error, run, pending] = useActionState(async () => {
     try {
-      return await action();
+      return await trackAction(action);
     } catch (error) {
       unstable_rethrow(error); // Redirects also arrive as errors.
       return "Lost the connection to the server. Reload the page to see whether Claude finished.";

@@ -25,6 +25,7 @@ import {
 import { clientPath, isShared } from "@/lib/share";
 import { claudeChangesLeft, isClaimed, loadProposal, loadSections } from "@/lib/section-store";
 import { canStart, isEditable } from "@/lib/status";
+import { proposalVersion } from "@/lib/version";
 import {
   confirmSections,
   editSection,
@@ -38,6 +39,7 @@ import { approveProposal, reopenProposal, requestChanges, submitProposal, withdr
 import { markNotSent, markSent, sendProposal } from "../delivery-actions";
 import { EventHistory } from "../event-history";
 import { ProposalForm } from "../form";
+import { LiveUpdates } from "../live-updates";
 import { ProposalView } from "../proposal-view";
 import { ApprovalPanel, type ApprovalAction } from "./approval-panel";
 import { ClaudeButton } from "./claude-button";
@@ -65,7 +67,13 @@ export default async function ProposalPage({ params, searchParams }: Props) {
   const { id } = await params;
   if (!z.guid().safeParse(id).success) notFound();
 
-  const proposal = await loadProposal(id);
+  // Read first: proposalVersion() depends on it.
+  const history = await getDb().select().from(events).where(eq(events.proposalId, id)).orderBy(desc(events.id));
+  const [proposal, current, versions] = await Promise.all([
+    loadProposal(id),
+    loadSections(id),
+    getDb().select().from(sectionVersions).where(eq(sectionVersions.proposalId, id)).orderBy(desc(sectionVersions.id)),
+  ]);
   if (!proposal) notFound();
 
   const { intake, supportingMaterial, status, createdAt, approvedSnapshot, shareToken } = proposal;
@@ -81,11 +89,6 @@ export default async function ProposalPage({ params, searchParams }: Props) {
     );
   }
 
-  const [current, history, versions] = await Promise.all([
-    loadSections(id),
-    getDb().select().from(events).where(eq(events.proposalId, id)).orderBy(desc(events.id)),
-    getDb().select().from(sectionVersions).where(eq(sectionVersions.proposalId, id)).orderBy(desc(sectionVersions.id)),
-  ]);
   // Once approved, show exactly what was approved.
   const document = approvedSnapshot?.document ?? (current && assembleProposal(intake, currentTexts(current)));
   const generating = isClaimed(proposal);
@@ -220,6 +223,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
 
   return (
     <main className="page">
+      <LiveUpdates version={proposalVersion(proposal, history)} proposalId={id} />
       <Link href="/proposals" className="back">← All proposals</Link>
       <div className="title-row">
         <div>
@@ -249,7 +253,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         </section>
       )}
       {status === "sending" && !attempt?.unconfirmed && (
-        <p role="status">This proposal is being sent. Reload the page in a minute to see the result.</p>
+        <p role="status">This proposal is being sent. The result will appear here.</p>
       )}
       {attempt?.unconfirmed && (
         <section className="notice">
@@ -279,7 +283,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
               )}
             </section>
           )}
-          {generating && <p role="status">Claude is revising this proposal. Reload the page in a minute to see it.</p>}
+          {generating && <p role="status">Claude is revising this proposal. The new text will appear here.</p>}
           {canRevise && outdated.length > 0 && (
             <OutdatedPanel
               sections={outdated.map(({ key, changed }) => ({ key, label: SECTION_LABELS[key], change: describeChange(changed) }))}
@@ -318,7 +322,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
           <ProposalView document={document} controls={controls} />
         </>
       ) : generating ? (
-        <p role="status">This proposal is being generated. Reload the page in a minute to see it.</p>
+        <p role="status">This proposal is being generated. It will appear here when it is ready.</p>
       ) : (
         canEdit && (
           <ClaudeButton action={generateProposal.bind(null, id)} label="Generate proposal" pendingLabel="Generating..." />

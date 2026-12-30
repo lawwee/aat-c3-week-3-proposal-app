@@ -7,9 +7,9 @@ export function LoginForm() {
   const [state, action, pending] = useActionState(login, null);
 
   return (
-    <form action={action} style={{ display: "grid", gap: "1rem", maxWidth: "20rem" }}>
+    <form action={action}>
       <label>
-        Role{" "}
+        Role
         {/* The key keeps the chosen role when React resets the form. */}
         <select key={state?.id} name="role" defaultValue={state?.role} required>
           <option value="salesperson">Salesperson</option>
@@ -17,14 +17,14 @@ export function LoginForm() {
         </select>
       </label>
       <label>
-        Password <input name="password" type="password" autoComplete="current-password" required />
+        Password
+        <input name="password" type="password" autoComplete="current-password" required />
       </label>
       <button type="submit" disabled={pending}>{pending ? "Signing in..." : "Sign in"}</button>
-      <style>{`@keyframes shake { 25% { transform: translateX(-6px) } 75% { transform: translateX(6px) } }`}</style>
-      <div role="alert" style={{ minHeight: "1.5rem", color: "#c00" }}>
+      <div role="alert" className="error">
         {/* Hidden while checking, then shown again with a shake on every failure. */}
         {state && !pending && (
-          <div key={state.id} style={{ animation: "shake 0.15s 2" }}>{state.error}</div>
+          <div key={state.id} className="shake">{state.error}</div>
         )}
       </div>
     </form>

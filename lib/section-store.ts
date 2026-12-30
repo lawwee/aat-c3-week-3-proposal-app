@@ -23,7 +23,7 @@ const underLimit = sql`(
 export const claimIsFree = () =>
   or(isNull(proposals.generationStartedAt), lt(proposals.generationStartedAt, new Date(Date.now() - GENERATION_CLAIM_MS)));
 
-export const isClaimed = ({ generationStartedAt }: Proposal) =>
+export const isClaimed = ({ generationStartedAt }: Pick<Proposal, "generationStartedAt">) =>
   generationStartedAt !== null && Date.now() - generationStartedAt.getTime() < GENERATION_CLAIM_MS;
 
 // True in the database only if the intake and every section are still the ones

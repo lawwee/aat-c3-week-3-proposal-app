@@ -4,6 +4,8 @@ import { getDb } from "@/db";
 import { events, proposals } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { formatDate, formatStatus } from "@/lib/format";
+import { listVersion } from "@/lib/version";
+import { LiveUpdates } from "./live-updates";
 
 type Row = { id: string; company: string; status: string; date: Date | null };
 
@@ -16,6 +18,7 @@ const columns = {
 export default async function ProposalsPage() {
   const { role } = await requireUser();
   const db = getDb();
+  const version = await listVersion();
   const all = await db
     .select({ ...columns, date: proposals.createdAt })
     .from(proposals)
@@ -35,6 +38,7 @@ export default async function ProposalsPage() {
 
   return (
     <main className="page">
+      <LiveUpdates version={version} />
       <div className="title-row">
         <h1>Proposals</h1>
         {role === "salesperson" && <Link href="/proposals/new" className="button">New proposal</Link>}

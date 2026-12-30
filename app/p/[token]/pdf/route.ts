@@ -2,6 +2,16 @@ import { errorReason } from "@/lib/errors";
 import { renderProposalPdf } from "@/lib/proposal-pdf";
 import { loadSharedProposal } from "@/lib/share";
 
+// Names the download after the proposal. Header text must be plain ASCII, so the
+// real name is sent encoded, with a simplified one for old browsers.
+function attachment(title: string) {
+  const clean = title.toWellFormed().replace(/[\p{Cc}\\/:*?"<>|]+/gu, " ").replace(/\s+/g, " ").trim();
+  const name = `${Array.from(clean).slice(0, 100).join("").trim() || "Proposal"}.pdf`;
+  const ascii = name.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^ -~]/g, "_");
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 // Public, with the same access check as the client page.
 export async function GET(_request: Request, { params }: { params: Promise<{ token: string }> }) {
   const headers = { "Cache-Control": "private, no-store" };
@@ -14,7 +24,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
       headers: {
         ...headers,
         "Content-Type": "application/pdf",
-        "Content-Disposition": 'attachment; filename="Koya-Talent-Proposal.pdf"',
+        "Content-Disposition": attachment(document.title),
       },
     });
   } catch (error) {

@@ -10,9 +10,11 @@ type Props = { params: Promise<{ token: string }> };
 const load = cache(loadSharedProposal);
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const document = await load((await params).token);
+  const { token } = await params;
+  // If loading fails, the page below fails too and error.tsx is shown.
+  const title = await load(token).then((document) => document?.title ?? "Not found", () => "Koya Talent");
   return {
-    title: document?.title ?? "Not found",
+    title,
     robots: { index: false, follow: false },
     referrer: "no-referrer",
   };

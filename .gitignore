@@ -11,3 +11,7 @@ next-env.d.ts
 
 # Vercel
 .vercel/
+
+# TESTING
+TEST_PLAN.md
+TEST_RESULTS.md

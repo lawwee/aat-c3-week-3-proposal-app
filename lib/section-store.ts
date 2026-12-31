@@ -81,7 +81,7 @@ export async function claudeChangesLeft(proposalId: string) {
 // Runs one Claude job on a proposal that can be edited: claims the proposal so
 // nothing else can start, calls `write`, then saves its sections and the event
 // together. Returns a message to show, or null on success. `write` can return a
-// message to stop without calling Claude.
+// message to stop without saving anything.
 export async function runClaudeJob(
   id: string,
   user: Session,

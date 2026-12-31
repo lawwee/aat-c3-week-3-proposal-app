@@ -86,6 +86,8 @@ export async function updateProposal(id: string, _previous: FormState, formData:
 
 // The actions below return a message to show, or null on success.
 const NOT_FOUND = "This proposal does not exist.";
+const NOT_REVISED =
+  "Claude made no changes, so nothing was saved. It cannot add prices, discounts, dates, durations, guarantees or promised results. Try a different instruction, or use Edit text.";
 const CLAUDE_BUSY = "Claude is working on this proposal. Reload the page in a minute.";
 
 export async function generateProposal(id: string): Promise<string | null> {
@@ -125,7 +127,13 @@ export async function updateOutdatedSections(id: string, keys: SectionKey[]): Pr
         .filter((check) => isFlagged(check) && chosen.data.includes(check.key))
         .map(({ key }) => key);
       if (flagged.length === 0) return "These sections already match the intake. Reload the page to see the latest text.";
-      return reviseSections(intake, supportingMaterial, currentTexts(current), flagged, null);
+      const previous = Object.fromEntries(
+        flagged.flatMap((key) => {
+          const written = current[key].inputs;
+          return written ? [[key, { project_scope: written.project_scope, recommended_services: written.recommended_services }]] : [];
+        }),
+      );
+      return reviseSections(intake, supportingMaterial, currentTexts(current), flagged, null, previous);
     },
   });
   if (!message) revalidatePath(`/proposals/${id}`);
@@ -141,8 +149,12 @@ export async function reviseSection(id: string, key: SectionKey, instruction: st
   const message = await runClaudeJob(id, user, {
     kind: "revise",
     event: "section_revised",
-    write: async ({ intake, supportingMaterial }) =>
-      reviseSections(intake, supportingMaterial, currentTexts(await requireSections(id)), [key], parsed.data),
+    write: async ({ intake, supportingMaterial }) => {
+      const texts = currentTexts(await requireSections(id));
+      const revised = await reviseSections(intake, supportingMaterial, texts, [key], parsed.data);
+      // Claude leaves the text alone when the rules do not allow the request.
+      return revised[key] === texts[key] ? NOT_REVISED : revised;
+    },
   });
   if (!message) revalidatePath(`/proposals/${id}`);
   return message;

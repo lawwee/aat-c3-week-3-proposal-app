@@ -9,6 +9,7 @@ import {
   buildMessage,
   buildRevisionMessage,
   sectionsSchema,
+  type PreviousIntake,
   type SectionKey,
   type Sections,
 } from "./prompt";
@@ -51,11 +52,12 @@ export async function reviseSections(
   current: Sections,
   keys: SectionKey[],
   instruction: string | null,
+  previous: PreviousIntake = null,
 ): Promise<Partial<Sections>> {
   const mask = Object.fromEntries(keys.map((key) => [key, true])) as Record<SectionKey, true>;
   const sections: Partial<Sections> = await callClaude(
     REVISION_PROMPT,
-    buildRevisionMessage(intake, supportingMaterial, current, keys, instruction),
+    buildRevisionMessage(intake, supportingMaterial, current, keys, instruction, previous),
     sectionsSchema.pick(mask),
   );
   // Claude may not remove the gap itself. A person can, by editing the text.

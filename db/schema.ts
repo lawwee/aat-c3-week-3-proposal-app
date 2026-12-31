@@ -34,7 +34,10 @@ export const sectionVersions = pgTable("section_versions", {
 export const events = pgTable("events", {
   id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
   proposalId: uuid("proposal_id").references(() => proposals.id),
+  // The role, or "system".
   actor: text("actor").notNull(),
+  // The name typed at sign-in. Null for the system and for older events.
+  actorName: text("actor_name"),
   type: text("type").notNull(),
   error: text("error"),
   comment: text("comment"),

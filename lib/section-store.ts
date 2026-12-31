@@ -6,7 +6,7 @@ import { GENERATION_CLAIM_MS, GenerationError } from "./generate";
 import { MAX_CLAUDE_CHANGES } from "./limits";
 import { sectionKeySchema, type SectionKey, type Sections } from "./prompt";
 import { sectionInputs, type Confirmation, type CurrentSections } from "./proposal";
-import type { Role } from "./session";
+import type { Session } from "./session";
 import { EDITABLE } from "./status";
 
 export type Proposal = typeof proposals.$inferSelect;
@@ -57,7 +57,7 @@ export async function loadSections(proposalId: string): Promise<CurrentSections 
       .where(eq(sectionVersions.proposalId, proposalId))
       .orderBy(sectionVersions.key, desc(sectionVersions.id)),
     db
-      .select({ details: events.details, actor: events.actor, createdAt: events.createdAt })
+      .select({ details: events.details, actor: events.actor, actorName: events.actorName, createdAt: events.createdAt })
       .from(events)
       .where(and(eq(events.proposalId, proposalId), eq(events.type, "section_confirmed")))
       .orderBy(desc(events.id)),
@@ -84,7 +84,7 @@ export async function claudeChangesLeft(proposalId: string) {
 // message to stop without calling Claude.
 export async function runClaudeJob(
   id: string,
-  role: Role,
+  user: Session,
   job: {
     kind: "generate" | "revise";
     event: "proposal_generated" | "sections_updated" | "section_revised";
@@ -148,8 +148,8 @@ export async function runClaudeJob(
       // Locks the row, so an edit cannot land between these statements.
       db.select({ id: proposals.id }).from(proposals).where(held).for("update"),
       db.execute(sql`
-        insert into ${events} (proposal_id, actor, type, details)
-        select ${proposals.id}, ${role}, ${job.event}, ${details}::jsonb from ${proposals} where ${held} and ${allowed}
+        insert into ${events} (proposal_id, actor, actor_name, type, details)
+        select ${proposals.id}, ${user.role}, ${user.name}, ${job.event}, ${details}::jsonb from ${proposals} where ${held} and ${allowed}
       `),
       db.execute(sql`
         insert into ${sectionVersions} (proposal_id, key, content, inputs)
@@ -167,7 +167,7 @@ export async function runClaudeJob(
     const type = generating ? "generation_failed" : "revision_failed";
     try {
       await db.batch([
-        db.insert(events).values({ proposalId: id, actor: role, type, error: errorReason(error) }),
+        db.insert(events).values({ proposalId: id, actor: user.role, actorName: user.name, type, error: errorReason(error) }),
         release(),
       ]);
     } catch (logError) {

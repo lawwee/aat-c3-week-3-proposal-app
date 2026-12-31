@@ -7,7 +7,7 @@ import { events, sectionVersions } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { latestAttempt } from "@/lib/delivery";
 import { clientEmail, emailSettings } from "@/lib/email";
-import { formatDate, formatDateTime, formatStatus } from "@/lib/format";
+import { formatActor, formatDate, formatDateTime, formatStatus } from "@/lib/format";
 import { FIELDS, missingFields } from "@/lib/intake-fields";
 import type { SectionKey } from "@/lib/prompt";
 import {
@@ -57,9 +57,9 @@ type Props = {
 };
 
 const SENT_BACK: Record<string, string> = {
-  changes_requested: "Changes requested by the approver",
-  approval_withdrawn: "Approval withdrawn by the approver",
-  reopened: "Reopened for editing by the salesperson",
+  changes_requested: "Changes requested",
+  approval_withdrawn: "Approval withdrawn",
+  reopened: "Reopened for editing",
 };
 
 export default async function ProposalPage({ params, searchParams }: Props) {
@@ -84,7 +84,12 @@ export default async function ProposalPage({ params, searchParams }: Props) {
       <main className="page">
         <Link href={`/proposals/${id}`} className="back">← Cancel</Link>
         <div className="title-row"><h1>Edit proposal for {intake.company_name}</h1></div>
-        <ProposalForm action={updateProposal.bind(null, id)} intake={intake} supportingMaterial={supportingMaterial} />
+        <ProposalForm
+          action={updateProposal.bind(null, id)}
+          preparedBy={intake.salesperson_name}
+          intake={intake}
+          supportingMaterial={supportingMaterial}
+        />
       </main>
     );
   }
@@ -104,6 +109,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
   const worthReading = checks.filter(({ state, worthChecking }) => state !== "outdated" && worthChecking.length > 0);
   // The comment that sent the proposal back to the salesperson, if there is one.
   const sentBack = history.find(({ type }) => type in SENT_BACK);
+  const creator = history.find(({ type }) => type === "proposal_created")?.actorName;
   const feedback = isEditable(status) && sentBack?.comment ? sentBack : null;
 
   const attempt = status === "sending" ? latestAttempt(history) : null;
@@ -230,7 +236,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
           <h1>Proposal for {intake.company_name}</h1>
           <div className="meta">
             <span className={`badge ${status}`}>{attempt?.unconfirmed ? "Delivery unconfirmed" : formatStatus(status)}</span>
-            <span>Created {formatDate(createdAt)}</span>
+            <span>Created {creator && `by ${creator}, `}{formatDate(createdAt)}</span>
           </div>
         </div>
         {approvedSnapshot && isShared(status) && (
@@ -241,7 +247,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
 
       {feedback && (
         <section className="notice">
-          <p>{SENT_BACK[feedback.type]}</p>
+          <p>{SENT_BACK[feedback.type]} by {feedback.actorName ?? `the ${feedback.actor}`}</p>
           <blockquote>{feedback.comment}</blockquote>
         </section>
       )}
@@ -312,7 +318,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
                 {confirmed.map(({ key, changed, confirmation }) => (
                   <li key={key}>
                     <strong>{SECTION_LABELS[key]}</strong>: {describeChange(changed)}.
-                    {confirmation && ` ${formatStatus(confirmation.actor)} confirmed it is still accurate, ${formatDateTime(confirmation.createdAt)}.`}
+                    {confirmation && ` ${formatActor(confirmation.actor, confirmation.actorName)} confirmed it is still accurate, ${formatDateTime(confirmation.createdAt)}.`}
                   </li>
                 ))}
               </ul>

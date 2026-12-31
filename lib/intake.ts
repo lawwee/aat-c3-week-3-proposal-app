@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FIELDS, SUPPORTING_MAX, type FormKey, type Intake } from "./intake-fields";
+import { FIELDS, FORM_FIELDS, SUPPORTING_MAX, type FormIntake, type FormKey } from "./intake-fields";
 
 // Browsers submit line breaks as \r\n. Converting them first keeps the
 // character count the same as the one shown in the form.
@@ -33,7 +33,7 @@ function fieldSchema(field: (typeof FIELDS)[number], today: string) {
 
 function intakeSchema(today: string) {
   return z.object({
-    ...Object.fromEntries(FIELDS.map((field) => [field.key, fieldSchema(field, today)])),
+    ...Object.fromEntries(FORM_FIELDS.map((field) => [field.key, fieldSchema(field, today)])),
     supporting_material: z.preprocess(
       clean,
       text("Supporting material", SUPPORTING_MAX).transform((value) => value || null),
@@ -54,7 +54,7 @@ function todayIn(timeZone: unknown) {
 export type FieldErrors = Partial<Record<FormKey, string>>;
 
 export function parseIntake(formData: FormData) {
-  const keys = [...FIELDS.map((field) => field.key), "supporting_material"];
+  const keys = [...FORM_FIELDS.map((field) => field.key), "supporting_material"];
   const input = Object.fromEntries(keys.map((key) => [key, formData.get(key)]));
   const result = intakeSchema(todayIn(formData.get("time_zone"))).safeParse(input);
   if (!result.success) {
@@ -65,5 +65,5 @@ export function parseIntake(formData: FormData) {
     return { ok: false as const, errors };
   }
   const { supporting_material, ...intake } = result.data;
-  return { ok: true as const, intake: intake as Intake, supportingMaterial: supporting_material };
+  return { ok: true as const, intake: intake as FormIntake, supportingMaterial: supporting_material };
 }

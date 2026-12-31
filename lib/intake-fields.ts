@@ -29,7 +29,11 @@ type RequiredKey = Extract<FieldDef, { required: true }>["key"];
 type OptionalKey = Extract<FieldDef, { required: false }>["key"];
 
 export type Intake = Record<RequiredKey, string> & Partial<Record<OptionalKey, string>>;
-export type FormKey = keyof Intake | "supporting_material";
+// The salesperson's name comes from their sign-in, never from the form.
+export const FORM_FIELDS = FIELDS.filter((field) => field.key !== "salesperson_name");
+export type FormIntake = Omit<Intake, "salesperson_name">;
+
+export type FormKey = keyof FormIntake | "supporting_material";
 
 export function missingFields(intake: Intake) {
   return FIELDS.filter((field) => !intake[field.key]);

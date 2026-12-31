@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { getSession } from "@/lib/auth";
+import { formatStatus } from "@/lib/format";
 import { logout } from "./login/actions";
 
 // What staff see around every page. Not used by the client page in app/p.
@@ -9,7 +10,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
     <>
       {session && (
         <header className="session">
-          <span>Signed in as {session.role}</span>
+          <span>{session.name} | {formatStatus(session.role)}</span>
           <form action={logout}>
             <button type="submit">Log out</button>
           </form>

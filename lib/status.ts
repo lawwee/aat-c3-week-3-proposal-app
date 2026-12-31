@@ -3,7 +3,7 @@ import { getDb } from "@/db";
 import { events, proposals } from "@/db/schema";
 import { errorReason } from "./errors";
 import type { ApprovedSnapshot, EventDetails } from "./proposal";
-import type { Role } from "./session";
+import type { Role, Session } from "./session";
 
 export type Status = (typeof proposals.$inferSelect)["status"];
 
@@ -53,15 +53,22 @@ export type ChangeOptions = {
 };
 
 // Applies one status change. Returns a message to show, or null on success.
-export async function changeStatus(id: string, action: Transition, options: ChangeOptions = {}): Promise<string | null> {
-  const change = await applyChange(id, action, options);
+export async function changeStatus(
+  id: string,
+  action: Transition,
+  user: Session,
+  options: ChangeOptions = {},
+): Promise<string | null> {
+  const change = await applyChange(id, action, user, options);
   return "message" in change ? change.message : null;
 }
 
 // Applies one status change and returns the id of its event, or a message.
+// `user` is null when the app itself makes the change.
 export async function applyChange(
   id: string,
   action: Transition,
+  user: Session | null,
   options: ChangeOptions = {},
 ): Promise<{ eventId: number } | { message: string }> {
   const { role, from, to, event, keepSnapshot }: Rule = TRANSITIONS[action];
@@ -82,8 +89,8 @@ export async function applyChange(
           where ${and(eq(proposals.id, id), inArray(proposals.status, from), unchanged)}
           returning id
         )
-        insert into ${events} (proposal_id, actor, type, comment, error, details)
-        select changed.id, ${role}, ${event}, ${comment}::text, ${reason}::text, ${details ? JSON.stringify(details) : null}::jsonb
+        insert into ${events} (proposal_id, actor, actor_name, type, comment, error, details)
+        select changed.id, ${role}, ${user?.name ?? null}::text, ${event}, ${comment}::text, ${reason}::text, ${details ? JSON.stringify(details) : null}::jsonb
         from changed
         returning id
       `),
@@ -93,7 +100,7 @@ export async function applyChange(
   } catch (error) {
     console.error(`${action} on proposal ${id} failed`, error);
     try {
-      await db.insert(events).values({ proposalId: id, actor: role, type: `${action}_failed`, error: errorReason(error) });
+      await db.insert(events).values({ proposalId: id, actor: role, actorName: user?.name, type: `${action}_failed`, error: errorReason(error) });
     } catch (logError) {
       console.error(`Recording the failed ${action} of ${id} also failed`, logError);
     }

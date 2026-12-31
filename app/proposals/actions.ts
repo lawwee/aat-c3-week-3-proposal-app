@@ -14,7 +14,7 @@ import { INSTRUCTION_MAX, SECTION_MAX } from "@/lib/limits";
 import { sectionKeySchema, type SectionKey } from "@/lib/prompt";
 import { checkSections, currentTexts, isFlagged, proposalFingerprint, sectionInputs } from "@/lib/proposal";
 import { claimIsFree, isClaimed, isUnchanged, loadProposal, loadSections, runClaudeJob } from "@/lib/section-store";
-import type { Role } from "@/lib/session";
+import type { Session } from "@/lib/session";
 import { EDITABLE, MOVED_ON, isEditable } from "@/lib/status";
 
 export type FormState = { message: string; errors: FieldErrors } | null;
@@ -24,7 +24,7 @@ const SAVE_FAILED = "Could not save. Your text is still here; please try again."
 const NOT_EDITABLE = "This proposal is locked and can no longer be edited.";
 
 export async function createProposal(_previous: FormState, formData: FormData): Promise<FormState> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   const parsed = parseIntake(formData);
   if (!parsed.ok) return { message: INVALID, errors: parsed.errors };
 
@@ -36,10 +36,10 @@ export async function createProposal(_previous: FormState, formData: FormData): 
       db.insert(proposals).values({
         id,
         status: "draft",
-        intake: parsed.intake,
+        intake: { ...parsed.intake, salesperson_name: user.name },
         supportingMaterial: parsed.supportingMaterial,
       }),
-      db.insert(events).values({ proposalId: id, actor: role, type: "proposal_created" }),
+      db.insert(events).values({ proposalId: id, actor: user.role, actorName: user.name, type: "proposal_created" }),
     ]);
   } catch (error) {
     console.error("Creating proposal failed", error);
@@ -49,7 +49,7 @@ export async function createProposal(_previous: FormState, formData: FormData): 
 }
 
 export async function updateProposal(id: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success) return { message: NOT_EDITABLE, errors: {} };
   const parsed = parseIntake(formData);
   if (!parsed.ok) return { message: INVALID, errors: parsed.errors };
@@ -63,12 +63,17 @@ export async function updateProposal(id: string, _previous: FormState, formData:
       db
         .update(proposals)
         // Clearing the claim discards a generation that is using the old intake.
-        .set({ intake: parsed.intake, supportingMaterial: parsed.supportingMaterial, generationStartedAt: null })
+        .set({
+          // The proposal stays under its creator's name, whoever edits it.
+          intake: sql`${JSON.stringify(parsed.intake)}::jsonb || jsonb_build_object('salesperson_name', ${proposals.intake} -> 'salesperson_name')`,
+          supportingMaterial: parsed.supportingMaterial,
+          generationStartedAt: null,
+        })
         .where(canEdit)
         .returning({ id: proposals.id }),
       db.execute(sql`
-        insert into ${events} (proposal_id, actor, type)
-        select ${proposals.id}, ${role}, 'proposal_updated' from ${proposals} where ${canEdit}
+        insert into ${events} (proposal_id, actor, actor_name, type)
+        select ${proposals.id}, ${user.role}, ${user.name}, 'proposal_updated' from ${proposals} where ${canEdit}
       `),
     ]);
     if (updated.length === 0) return { message: NOT_EDITABLE, errors: {} };
@@ -84,10 +89,10 @@ const NOT_FOUND = "This proposal does not exist.";
 const CLAUDE_BUSY = "Claude is working on this proposal. Reload the page in a minute.";
 
 export async function generateProposal(id: string): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success) return NOT_FOUND;
 
-  const message = await runClaudeJob(id, role, {
+  const message = await runClaudeJob(id, user, {
     kind: "generate",
     event: "proposal_generated",
     write: async ({ intake, supportingMaterial }) => {
@@ -107,11 +112,11 @@ export async function generateProposal(id: string): Promise<string | null> {
 // Rewrites the chosen sections in one Claude call. Any that no intake change
 // could have affected are left alone.
 export async function updateOutdatedSections(id: string, keys: SectionKey[]): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   const chosen = sectionList.safeParse(keys);
   if (!z.guid().safeParse(id).success || !chosen.success) return NOT_FOUND;
 
-  const message = await runClaudeJob(id, role, {
+  const message = await runClaudeJob(id, user, {
     kind: "revise",
     event: "sections_updated",
     write: async ({ intake, supportingMaterial }) => {
@@ -128,12 +133,12 @@ export async function updateOutdatedSections(id: string, keys: SectionKey[]): Pr
 }
 
 export async function reviseSection(id: string, key: SectionKey, instruction: string): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success || !sectionKeySchema.safeParse(key).success) return NOT_FOUND;
   const parsed = z.string().trim().min(1).max(INSTRUCTION_MAX).safeParse(instruction);
   if (!parsed.success) return `Say what to change, in up to ${INSTRUCTION_MAX} characters.`;
 
-  const message = await runClaudeJob(id, role, {
+  const message = await runClaudeJob(id, user, {
     kind: "revise",
     event: "section_revised",
     write: async ({ intake, supportingMaterial }) =>
@@ -146,7 +151,7 @@ export async function reviseSection(id: string, key: SectionKey, instruction: st
 // Records that flagged sections are still accurate for the current intake.
 // `fingerprint` is what the salesperson was looking at when they confirmed.
 export async function confirmSections(id: string, fingerprint: string, keys: SectionKey[]): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   const chosen = sectionList.safeParse(keys);
   if (!z.guid().safeParse(id).success || !chosen.success) return NOT_FOUND;
 
@@ -171,8 +176,8 @@ export async function confirmSections(id: string, fingerprint: string, keys: Sec
       // Locks the row, so nothing can change between these statements.
       db.select({ id: proposals.id }).from(proposals).where(eq(proposals.id, id)).for("update"),
       db.execute(sql`
-        insert into ${events} (proposal_id, actor, type, details)
-        select ${proposals.id}, ${role}, 'section_confirmed', item.details
+        insert into ${events} (proposal_id, actor, actor_name, type, details)
+        select ${proposals.id}, ${user.role}, ${user.name}, 'section_confirmed', item.details
         from ${proposals} cross join (values ${sql.join(rows, sql`, `)}) as item (details)
         where ${and(eq(proposals.id, id), inArray(proposals.status, EDITABLE), claimIsFree(), isUnchanged(proposal, current))}
           and not exists (
@@ -194,7 +199,7 @@ export async function confirmSections(id: string, fingerprint: string, keys: Sec
 // Saves text typed by the salesperson. `versionId` is the version they started
 // from, so an edit cannot overwrite newer text they have not seen.
 export async function editSection(id: string, key: SectionKey, versionId: number, text: string): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!isSectionVersion(id, key, versionId)) return NOT_FOUND;
   const parsed = z.string().trim().min(1).max(SECTION_MAX).safeParse(text);
   if (!parsed.success) return `Enter between 1 and ${SECTION_MAX.toLocaleString("en")} characters.`;
@@ -205,7 +210,7 @@ export async function editSection(id: string, key: SectionKey, versionId: number
     if (!isEditable(proposal.status)) return NOT_EDITABLE;
     // A person has reviewed the text, so it counts as matching the intake they saw.
     const inputs = JSON.stringify(sectionInputs(proposal.intake, proposal.supportingMaterial));
-    const saved = await addVersion(id, key, versionId, role, "section_edited", sql`select ${parsed.data}::text, ${inputs}::jsonb`);
+    const saved = await addVersion(id, key, versionId, user, "section_edited", sql`select ${parsed.data}::text, ${inputs}::jsonb`);
     if (!saved) {
       return "This section changed, or Claude is working on it, so your text was not saved. Copy your text, then reload the page.";
     }
@@ -220,7 +225,7 @@ export async function editSection(id: string, key: SectionKey, versionId: number
 // Makes an older version current again. The copy keeps the intake details the
 // old text was written from, so it is still outdated if they have changed.
 export async function restoreSection(id: string, key: SectionKey, versionId: number, oldVersionId: number): Promise<string | null> {
-  const { role } = await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!isSectionVersion(id, key, versionId) || !isSectionVersion(id, key, oldVersionId)) return NOT_FOUND;
 
   try {
@@ -228,7 +233,7 @@ export async function restoreSection(id: string, key: SectionKey, versionId: num
     if (!proposal) return NOT_FOUND;
     if (!isEditable(proposal.status)) return NOT_EDITABLE;
     const saved = await addVersion(
-      id, key, versionId, role, "section_restored",
+      id, key, versionId, user, "section_restored",
       sql`select content, inputs from ${sectionVersions}
         where id = ${oldVersionId} and id <> ${versionId} and proposal_id = ${id} and key = ${key}`,
     );
@@ -244,7 +249,7 @@ export async function restoreSection(id: string, key: SectionKey, versionId: num
 // Adds a section version and its event together, but only if the proposal can be
 // edited, Claude is not working on it, and `versionId` is still the newest.
 // `source` selects the new content and inputs.
-async function addVersion(id: string, key: SectionKey, versionId: number, role: Role, event: string, source: SQL) {
+async function addVersion(id: string, key: SectionKey, versionId: number, user: Session, event: string, source: SQL) {
   const db = getDb();
   const details = JSON.stringify({ sections: [key] });
   const [, saved] = await db.batch([
@@ -259,8 +264,8 @@ async function addVersion(id: string, key: SectionKey, versionId: number, role: 
           and (select max(id) from ${sectionVersions} where proposal_id = ${id} and key = ${key}) = ${versionId}
         returning proposal_id
       )
-      insert into ${events} (proposal_id, actor, type, details)
-      select added.proposal_id, ${role}, ${event}, ${details}::jsonb from added
+      insert into ${events} (proposal_id, actor, actor_name, type, details)
+      select added.proposal_id, ${user.role}, ${user.name}, ${event}, ${details}::jsonb from added
       returning id
     `),
   ]);

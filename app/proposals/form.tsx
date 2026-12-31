@@ -2,11 +2,12 @@
 
 import { unstable_rethrow } from "next/navigation";
 import { startTransition, useActionState, useState, type ChangeEvent, type FormEvent } from "react";
-import { FIELDS, SUPPORTING_MAX, type Intake } from "@/lib/intake-fields";
+import { FORM_FIELDS, SUPPORTING_MAX, type Intake } from "@/lib/intake-fields";
 import type { FormState } from "./actions";
 
 type Props = {
   action: (previous: FormState, formData: FormData) => Promise<FormState>;
+  preparedBy: string;
   intake?: Intake;
   supportingMaterial?: string | null;
 };
@@ -14,7 +15,7 @@ type Props = {
 const errorStyle = { color: "#c00" };
 const inputStyle = { display: "block", width: "100%", boxSizing: "border-box", font: "inherit", marginTop: "0.25rem" } as const;
 
-export function ProposalForm({ action, intake, supportingMaterial }: Props) {
+export function ProposalForm({ action, preparedBy, intake, supportingMaterial }: Props) {
   const [state, submit, pending] = useActionState(async (previous: FormState, formData: FormData) => {
     try {
       return await action(previous, formData);
@@ -65,9 +66,11 @@ export function ProposalForm({ action, intake, supportingMaterial }: Props) {
 
   return (
     <form onSubmit={onSubmit} noValidate style={{ display: "grid", gap: "1rem", maxWidth: "40rem" }}>
-      <p style={{ margin: 0 }}>Fields marked * are required.</p>
+      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+        Prepared by <strong>{preparedBy}</strong>. The client will see this name. Fields marked * are required.
+      </p>
 
-      {FIELDS.map(({ key, label, type, required }) => {
+      {FORM_FIELDS.map(({ key, label, type, required }) => {
         const error = state?.errors[key];
         const props = {
           id: key,

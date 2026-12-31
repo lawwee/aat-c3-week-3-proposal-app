@@ -143,7 +143,7 @@ export function changedFields(section: SectionKey, before: SectionInputs, now: S
 // version and the intake details it was confirmed against.
 export type EventDetails = { sections?: SectionKey[]; versionId?: number; inputs?: SectionInputs; recipient?: string; messageId?: string };
 
-export type Confirmation = { inputs: SectionInputs; actor: string; createdAt: Date };
+export type Confirmation = { inputs: SectionInputs; actor: string; actorName: string | null; createdAt: Date };
 export type CurrentSections = Record<
   SectionKey,
   // Confirmations of this version, newest first.

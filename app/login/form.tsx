@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { NAME_MAX } from "@/lib/limits";
 import { login } from "./actions";
 
 export function LoginForm() {
@@ -8,9 +9,13 @@ export function LoginForm() {
 
   return (
     <form action={action}>
+      {/* The keys keep the name and role when React resets the form. */}
+      <label>
+        Name
+        <input key={state?.id} name="name" defaultValue={state?.name} maxLength={NAME_MAX} autoComplete="username" required />
+      </label>
       <label>
         Role
-        {/* The key keeps the chosen role when React resets the form. */}
         <select key={state?.id} name="role" defaultValue={state?.role} required>
           <option value="salesperson">Salesperson</option>
           <option value="approver">Approver</option>

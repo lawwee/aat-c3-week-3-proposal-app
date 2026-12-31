@@ -1,5 +1,5 @@
 import type { events } from "@/db/schema";
-import { formatDateTime, formatStatus } from "@/lib/format";
+import { formatActor, formatDateTime, formatStatus } from "@/lib/format";
 import { SECTION_LABELS } from "@/lib/proposal";
 
 const EVENT_LABELS: Record<string, string> = {
@@ -34,13 +34,13 @@ export function EventHistory({ items }: { items: (typeof events.$inferSelect)[] 
     <details className="history-toggle">
       <summary className="subheading">History ({items.length})</summary>
       <ol className="panel history">
-        {items.map(({ id, type, actor, createdAt, comment, error, details }) => (
+        {items.map(({ id, type, actor, actorName, createdAt, comment, error, details }) => (
           <li key={id}>
             <div>
               <strong>{EVENT_LABELS[type] ?? formatStatus(type)}</strong>
               {type !== "proposal_generated" && details?.sections && `: ${details.sections.map((key) => SECTION_LABELS[key]).join(", ")}`}
             </div>
-            <div className="hint">{formatStatus(actor)}, {formatDateTime(createdAt)}</div>
+            <div className="hint">{formatActor(actor, actorName)}, {formatDateTime(createdAt)}</div>
             {details?.recipient && <div className="hint">To: {details.recipient}</div>}
             {comment && <blockquote>{comment}</blockquote>}
             {error && <div className="hint">Reason: {error}</div>}

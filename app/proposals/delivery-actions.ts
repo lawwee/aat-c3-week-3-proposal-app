@@ -16,7 +16,7 @@ const NOT_FOUND = "This proposal does not exist.";
 // salesperson confirmed. Returns a message to show, or null when the page
 // itself shows the result.
 export async function sendProposal(id: string, fingerprint: string): Promise<string | null> {
-  await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success) return NOT_FOUND;
 
   const settings = emailSettings();
@@ -36,7 +36,7 @@ export async function sendProposal(id: string, fingerprint: string): Promise<str
 
   // Claims the send and records the attempt in one statement. Only one request
   // can win, and without this record nothing is sent.
-  const claim = await applyChange(id, "start_send", { unchanged: isSnapshot(snapshot), details: { recipient: email.to } });
+  const claim = await applyChange(id, "start_send", user, { unchanged: isSnapshot(snapshot), details: { recipient: email.to } });
   if ("message" in claim) {
     revalidatePath(`/proposals/${id}`);
     return claim.message === MOVED_ON ? MOVED_ON : "The attempt could not be recorded, so nothing was sent. Reload the page and try again.";
@@ -71,7 +71,7 @@ export async function markNotSent(id: string, attemptId: number): Promise<string
 
 // Settles an unconfirmed attempt after the salesperson has checked Gmail.
 async function resolve(id: string, attemptId: number, action: "mark_sent" | "mark_not_sent") {
-  await requireRole("salesperson");
+  const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success || !z.int32().safeParse(attemptId).success) return NOT_FOUND;
 
   let recipient;
@@ -81,7 +81,7 @@ async function resolve(id: string, attemptId: number, action: "mark_sent" | "mar
     console.error(`Loading proposal ${id} to ${action} failed: ${errorReason(error)}`);
     return "Could not load the proposal, so nothing was changed. Please try again.";
   }
-  const change = await applyChange(id, action, { unchanged: isUnconfirmed(id, attemptId), details: { recipient } });
+  const change = await applyChange(id, action, user, { unchanged: isUnconfirmed(id, attemptId), details: { recipient } });
   if ("message" in change) return change.message;
   revalidatePath(`/proposals/${id}`);
   return null;
@@ -91,7 +91,7 @@ async function resolve(id: string, attemptId: number, action: "mark_sent" | "mar
 // itself is never sent again. If it cannot be saved, the attempt is unconfirmed.
 async function record(id: string, attemptId: number, action: Transition, options: ChangeOptions, unsaved: string) {
   for (let tries = 0; tries < 2; tries++) {
-    const change = await applyChange(id, action, { ...options, unchanged: isLatestAttempt(id, attemptId) });
+    const change = await applyChange(id, action, null, { ...options, unchanged: isLatestAttempt(id, attemptId) });
     // MOVED_ON means it was already settled, so the page shows the right status.
     if (!("message" in change) || change.message === MOVED_ON) return null;
   }

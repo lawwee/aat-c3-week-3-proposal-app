@@ -17,10 +17,14 @@ import {
   checkSections,
   currentTexts,
   describeChange,
+  detailKeySchema,
+  detailText,
   proposalFingerprint,
   sectionInputs,
   snapshotFingerprint,
+  standardText,
   submissionProblems,
+  type DetailKey,
 } from "@/lib/proposal";
 import { clientPath, isShared } from "@/lib/share";
 import { claudeChangesLeft, isClaimed, loadProposal, loadSections } from "@/lib/section-store";
@@ -28,6 +32,7 @@ import { canStart, isEditable } from "@/lib/status";
 import { proposalVersion } from "@/lib/version";
 import {
   confirmSections,
+  editDetail,
   editSection,
   generateProposal,
   restoreSection,
@@ -54,6 +59,14 @@ export const maxDuration = 200;
 type Props = {
   params: Promise<{ id: string }>;
   searchParams: Promise<{ edit?: string }>;
+};
+
+// What the salesperson needs to know when editing a section Claude did not write.
+const DETAIL_HELP: Record<DetailKey, { hint?: string; placeholder?: string }> = {
+  proposed_solution: {},
+  proposed_timeline: { hint: "The sentences around the timeline stay the same. This also updates the intake details.", placeholder: "For example: 6 weeks" },
+  estimated_pricing: { hint: "The sentences around the price stay the same. This also updates the intake details.", placeholder: "For example: USD 4,500" },
+  next_steps: { hint: "Leave a blank line between paragraphs. The sign-off is added for you." },
 };
 
 const SENT_BACK: Record<string, string> = {
@@ -203,14 +216,30 @@ export default async function ProposalPage({ params, searchParams }: Props) {
   }
 
   const controls = canRevise
-    ? (key: SectionKey) => {
+    ? (key: SectionKey | DetailKey) => {
+        const detail = detailKeySchema.safeParse(key).data;
+        if (detail) {
+          const content = detailText(intake, detail);
+          return (
+            <SectionControls
+              label={SECTION_LABELS[detail]}
+              content={content}
+              base={content}
+              edit={editDetail.bind(null, id, detail)}
+              maxLength={FIELDS.find((field) => field.key === detail)?.max}
+              standard={standardText(intake, detail)}
+              {...DETAIL_HELP[detail]}
+            />
+          );
+        }
+        key = key as SectionKey;
         const older = versions.filter((version) => version.key === key && version.id !== current[key].id);
         return (
           <>
             <SectionControls
               label={SECTION_LABELS[key]}
               content={current[key].content}
-              versionId={current[key].id}
+              base={current[key].id}
               changesLeft={changesLeft}
               edit={editSection.bind(null, id, key)}
               revise={reviseSection.bind(null, id, key)}
@@ -292,8 +321,8 @@ export default async function ProposalPage({ params, searchParams }: Props) {
               <ul>{problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
               {canRevise && (
                 <div>
-                  Add missing timeline or pricing with Edit, and it fills in by itself. For anything missing inside a section,
-                  add it with Edit and then update the section, or type it in with Edit text.
+                  Use Edit text under a section to fill in what it is missing. For missing goals, you can also add them with Edit and
+                  let Claude update the introduction.
                 </div>
               )}
             </section>

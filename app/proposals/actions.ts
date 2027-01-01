@@ -10,9 +10,20 @@ import { events, proposals, sectionVersions } from "@/db/schema";
 import { requireRole } from "@/lib/auth";
 import { GenerationError, generateSections, reviseSections } from "@/lib/generate";
 import { parseIntake, type FieldErrors } from "@/lib/intake";
+import { FIELDS, WORDING_KEYS } from "@/lib/intake-fields";
 import { INSTRUCTION_MAX, SECTION_MAX } from "@/lib/limits";
 import { sectionKeySchema, type SectionKey } from "@/lib/prompt";
-import { checkSections, currentTexts, isFlagged, proposalFingerprint, sectionInputs } from "@/lib/proposal";
+import {
+  checkSections,
+  currentTexts,
+  detailKeySchema,
+  detailText,
+  isFlagged,
+  proposalFingerprint,
+  sectionInputs,
+  standardText,
+  type DetailKey,
+} from "@/lib/proposal";
 import { claimIsFree, isClaimed, isUnchanged, loadProposal, loadSections, runClaudeJob } from "@/lib/section-store";
 import type { Session } from "@/lib/session";
 import { EDITABLE, MOVED_ON, isEditable } from "@/lib/status";
@@ -64,8 +75,12 @@ export async function updateProposal(id: string, _previous: FormState, formData:
         .update(proposals)
         // Clearing the claim discards a generation that is using the old intake.
         .set({
-          // The proposal stays under its creator's name, whoever edits it.
-          intake: sql`${JSON.stringify(parsed.intake)}::jsonb || jsonb_build_object('salesperson_name', ${proposals.intake} -> 'salesperson_name')`,
+          // Keeps what the form does not show: the creator's name and any
+          // wording edited on the proposal.
+          intake: sql`${JSON.stringify(parsed.intake)}::jsonb || (
+            select jsonb_object_agg(key, value) from jsonb_each(${proposals.intake})
+            where ${inArray(sql`key`, ["salesperson_name", ...WORDING_KEYS])}
+          )`,
           supportingMaterial: parsed.supportingMaterial,
           generationStartedAt: null,
         })
@@ -88,6 +103,8 @@ export async function updateProposal(id: string, _previous: FormState, formData:
 const NOT_FOUND = "This proposal does not exist.";
 const NOT_REVISED =
   "Claude made no changes, so nothing was saved. It cannot add prices, discounts, dates, durations, guarantees or promised results. Try a different instruction, or use Edit text.";
+const SECTION_CHANGED =
+  "This section changed, or Claude is working on it, so your text was not saved. Copy your text, then reload the page.";
 const CLAUDE_BUSY = "Claude is working on this proposal. Reload the page in a minute.";
 
 export async function generateProposal(id: string): Promise<string | null> {
@@ -223,9 +240,47 @@ export async function editSection(id: string, key: SectionKey, versionId: number
     // A person has reviewed the text, so it counts as matching the intake they saw.
     const inputs = JSON.stringify(sectionInputs(proposal.intake, proposal.supportingMaterial));
     const saved = await addVersion(id, key, versionId, user, "section_edited", sql`select ${parsed.data}::text, ${inputs}::jsonb`);
-    if (!saved) {
-      return "This section changed, or Claude is working on it, so your text was not saved. Copy your text, then reload the page.";
-    }
+    if (!saved) return SECTION_CHANGED;
+  } catch (error) {
+    console.error(`Editing ${key} of proposal ${id} failed`, error);
+    return SAVE_FAILED;
+  }
+  revalidatePath(`/proposals/${id}`);
+  return null;
+}
+
+// Saves text typed in a section Claude does not write. Timeline and pricing are
+// the same values as in the form. `before` is the text they started from.
+export async function editDetail(id: string, key: DetailKey, before: string, text: string): Promise<string | null> {
+  const user = await requireRole("salesperson");
+  if (!z.guid().safeParse(id).success || !detailKeySchema.safeParse(key).success) return NOT_FOUND;
+  const max = FIELDS.find((field) => field.key === key)?.max ?? SECTION_MAX;
+  const parsed = z.string().trim().min(1).max(max).safeParse(text);
+  if (!parsed.success) return `Enter between 1 and ${max.toLocaleString("en")} characters.`;
+
+  try {
+    const proposal = await loadProposal(id);
+    if (!proposal) return NOT_FOUND;
+    const { intake, status } = proposal;
+    if (!isEditable(status)) return NOT_EDITABLE;
+    if (detailText(intake, key) !== before) return SECTION_CHANGED;
+
+    // Standard wording is not stored, so it keeps following the company name.
+    const value = parsed.data === standardText(intake, key) ? null : parsed.data;
+    const changes = key === "proposed_solution" ? { [key]: value, proposed_solution_company: value && intake.company_name } : { [key]: value };
+    // One statement: the event is written only if the text was really saved.
+    const saved = await getDb().execute(sql`
+      with changed as (
+        update ${proposals} set intake = jsonb_strip_nulls(intake || ${JSON.stringify(changes)}::jsonb)
+        where ${and(eq(proposals.id, id), inArray(proposals.status, EDITABLE), claimIsFree())}
+          and intake = ${JSON.stringify(intake)}::jsonb
+        returning id
+      )
+      insert into ${events} (proposal_id, actor, actor_name, type, details)
+      select changed.id, ${user.role}, ${user.name}, 'section_edited', ${JSON.stringify({ sections: [key] })}::jsonb from changed
+      returning id
+    `);
+    if (saved.rows.length === 0) return SECTION_CHANGED;
   } catch (error) {
     console.error(`Editing ${key} of proposal ${id} failed`, error);
     return SAVE_FAILED;

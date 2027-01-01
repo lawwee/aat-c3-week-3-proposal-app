@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { formatDate } from "./format";
 import { FIELDS, type Intake } from "./intake-fields";
 import { sectionKeySchema, type SectionKey, type Sections } from "./prompt";
@@ -7,27 +8,39 @@ export type ProposalDocument = {
   title: string;
   preparedBy: string;
   date: string;
-  // `key` marks the sections Claude wrote, which can be edited and revised.
-  sections: { key?: SectionKey; heading: string; level: 2 | 3; text: string }[];
+  // `key` is missing in approvals from before every section could be edited.
+  sections: { key?: SectionKey | DetailKey; heading: string; level: 2 | 3; text: string }[];
 };
 
+// The sections Claude does not write. Timeline and pricing are intake fields;
+// the other two are standard wording that can be replaced.
+export const detailKeySchema = z.enum(["proposed_solution", "proposed_timeline", "estimated_pricing", "next_steps"]);
+export type DetailKey = z.infer<typeof detailKeySchema>;
+
+// Undefined for the sections that have no standard wording.
+export function standardText(intake: Intake, key: DetailKey) {
+  if (key === "proposed_solution") return `Here is a high-level overview of what we are proposing for ${intake.company_name}.`;
+  if (key === "next_steps") {
+    return "If you are happy with this proposal, we will send over an agreement to formalize the engagement and start the project. You can reach us with any questions.\n\nLooking forward to working together.";
+  }
+}
+
+// The part of the section that can be edited. Empty if it is missing.
+export const detailText = (intake: Intake, key: DetailKey) => intake[key] ?? standardText(intake, key) ?? "";
+
 // Wording follows assets/proposal-template.md. Claude wrote `sections`;
-// everything else is fixed text or copied from the intake.
+// everything else is standard wording or copied from the intake.
 export function assembleProposal(intake: Intake, sections: Sections): ProposalDocument {
-  const timeline = intake.proposed_timeline ?? "[NEEDS INPUT: proposed timeline]";
-  const pricing = intake.estimated_pricing ?? "[NEEDS INPUT: estimated pricing]";
+  const timeline = detailText(intake, "proposed_timeline") || "[NEEDS INPUT: proposed timeline]";
+  const pricing = detailText(intake, "estimated_pricing") || "[NEEDS INPUT: estimated pricing]";
 
   return {
-    title: `Proposal for ${intake.client_name}`,
+    title: `Proposal for ${intake.company_name}`,
     preparedBy: intake.salesperson_name,
     date: formatDate(new Date(intake.date_of_call)),
     sections: [
       { key: "introduction", level: 2, heading: "1. Introduction", text: sections.introduction },
-      {
-        level: 2,
-        heading: "2. Proposed Solution",
-        text: `Here is a high-level overview of what we are proposing for ${intake.client_name}.`,
-      },
+      { key: "proposed_solution", level: 2, heading: "2. Proposed Solution", text: detailText(intake, "proposed_solution") },
       { key: "project_scope", level: 3, heading: "Project Scope", text: sections.project_scope },
       {
         key: "recommended_approach",
@@ -42,19 +55,22 @@ export function assembleProposal(intake: Intake, sections: Sections): ProposalDo
         text: `You can expect the following key deliverables:\n\n${sections.deliverables}`,
       },
       {
+        key: "proposed_timeline",
         level: 2,
         heading: "4. Timeline",
         text: `We estimate this project can be completed within:\n\n${timeline}\n\nThis includes implementation, testing, and feedback iteration.`,
       },
       {
+        key: "estimated_pricing",
         level: 2,
         heading: "5. Pricing",
         text: `The estimated cost for this engagement is:\n\n${pricing}\n\nIf your needs change during the project, we will work with you to adjust the scope and pricing.`,
       },
       {
+        key: "next_steps",
         level: 2,
         heading: "6. Next Steps",
-        text: `If you are happy with this proposal, we will send over an agreement to formalize the engagement and start the project. You can reach us with any questions.\n\nLooking forward to working together.\n\nWarm regards,\n\n${intake.salesperson_name}\nKoya Talent`,
+        text: `${detailText(intake, "next_steps")}\n\nWarm regards,\n\n${intake.salesperson_name}\nKoya Talent`,
       },
     ],
   };
@@ -78,16 +94,21 @@ export function splitBlocks(text: string) {
 // Also matches markers mistyped by hand, such as "[needs input goals".
 export const GAP_PATTERN = /(\[\s*NEEDS\s+INPUT[^\]\n]*\]?)/i;
 
-export function findGaps(document: ProposalDocument) {
-  const texts = [document.title, document.preparedBy, ...document.sections.map((section) => section.text)];
+// The client's name is only in the email, so it is checked separately.
+export function findGaps(document: ProposalDocument, clientName: string) {
+  const texts = [clientName, document.title, document.preparedBy, ...document.sections.map((section) => section.text)];
   return texts.flatMap((text) => text.match(new RegExp(GAP_PATTERN, "gi")) ?? []);
 }
 
-export const SECTION_LABELS: Record<SectionKey, string> = {
+export const SECTION_LABELS: Record<SectionKey | DetailKey, string> = {
   introduction: "Introduction",
   project_scope: "Project Scope",
   recommended_approach: "Recommended Approach",
   deliverables: "Deliverables",
+  proposed_solution: "Proposed Solution",
+  proposed_timeline: "Timeline",
+  estimated_pricing: "Pricing",
+  next_steps: "Next Steps",
 };
 
 // What the approver signed off. Only this is ever sent to the client.
@@ -141,7 +162,7 @@ export function changedFields(section: SectionKey, before: SectionInputs, now: S
 
 // Extra facts stored with an event. A confirmation keeps the exact section
 // version and the intake details it was confirmed against.
-export type EventDetails = { sections?: SectionKey[]; versionId?: number; inputs?: SectionInputs; recipient?: string; messageId?: string };
+export type EventDetails = { sections?: (SectionKey | DetailKey)[]; versionId?: number; inputs?: SectionInputs; recipient?: string; messageId?: string };
 
 export type Confirmation = { inputs: SectionInputs; actor: string; actorName: string | null; createdAt: Date };
 export type CurrentSections = Record<
@@ -202,9 +223,11 @@ export function currentTexts(current: CurrentSections): Sections {
 // Everything that must be fixed before the proposal can be submitted.
 export function submissionProblems(intake: Intake, supportingMaterial: string | null, current: CurrentSections | null) {
   if (!current) return ["The proposal has not been generated, or a section is missing."];
-  const gaps = findGaps(assembleProposal(intake, currentTexts(current)));
+  const gaps = findGaps(assembleProposal(intake, currentTexts(current)), intake.client_name);
   const outdated = checkSections(current, sectionInputs(intake, supportingMaterial)).filter(({ state }) => state === "outdated");
+  const oldName = intake.proposed_solution && intake.proposed_solution_company !== intake.company_name;
   return [
+    ...(oldName ? ["Proposed Solution was written before the company name changed. Open it with Edit text, check the name, then save it"] : []),
     ...[...new Set(gaps)].map((gap) => `Missing: ${gap}`),
     ...outdated.map(({ key, changed }) => `${SECTION_LABELS[key]} is out of date (${describeChange(changed)})`),
   ];

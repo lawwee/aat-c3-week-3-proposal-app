@@ -8,16 +8,23 @@ import type { Status } from "./status";
 const SHARED: Status[] = ["approved", "sending", "send_failed", "sent"];
 export const isShared = (status: Status) => SHARED.includes(status);
 
+// The start of the proposal's id keeps names unique when a company has several
+// proposals, even from the same day.
+const pdfName = (id: string, title: string, date: string) =>
+  `${Array.from(title).slice(0, 100).join("").trim()} - ${date} - ${id.slice(0, 6).toUpperCase()}`;
+
 export const clientPath = (token: string) => `/p/${token}`;
 
 // The only way client routes read a proposal. Returns the approved document and
-// nothing else, or null if the client may not see it. Not cached, so a withdrawn
-// approval takes effect immediately.
-export async function loadSharedProposal(token: string): Promise<ApprovedSnapshot["document"] | null> {
+// a name for its PDF, or null if the client may not see it. Not cached, so a
+// withdrawn approval takes effect immediately.
+export async function loadSharedProposal(token: string): Promise<{ document: ApprovedSnapshot["document"]; pdfName: string } | null> {
   if (!z.guid().safeParse(token).success) return null;
   const [proposal] = await getDb()
-    .select({ status: proposals.status, snapshot: proposals.approvedSnapshot })
+    .select({ id: proposals.id, status: proposals.status, snapshot: proposals.approvedSnapshot })
     .from(proposals)
     .where(eq(proposals.shareToken, token));
-  return proposal?.snapshot && isShared(proposal.status) ? proposal.snapshot.document : null;
+  if (!proposal?.snapshot || !isShared(proposal.status)) return null;
+  const { document, companyName } = proposal.snapshot;
+  return { document, pdfName: pdfName(proposal.id, companyName ? `Proposal for ${companyName}` : document.title, document.date) };
 }

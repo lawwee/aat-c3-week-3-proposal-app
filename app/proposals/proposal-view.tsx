@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { SectionKey } from "@/lib/prompt";
-import { GAP_PATTERN, splitBlocks, type ProposalDocument } from "@/lib/proposal";
+import { GAP_PATTERN, splitBlocks, type DetailKey, type ProposalDocument } from "@/lib/proposal";
 
 // split() with a capturing pattern puts each gap at an odd position.
 function Text({ children }: { children: string }) {
@@ -19,7 +19,7 @@ function Body({ text }: { text: string }) {
 
 type Props = {
   document: ProposalDocument;
-  controls?: (key: SectionKey) => ReactNode;
+  controls?: (key: SectionKey | DetailKey) => ReactNode;
 };
 
 export function ProposalView({ document, controls }: Props) {

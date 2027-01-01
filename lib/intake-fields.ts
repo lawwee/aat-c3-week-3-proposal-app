@@ -28,7 +28,13 @@ type FieldDef = (typeof FIELDS)[number];
 type RequiredKey = Extract<FieldDef, { required: true }>["key"];
 type OptionalKey = Extract<FieldDef, { required: false }>["key"];
 
-export type Intake = Record<RequiredKey, string> & Partial<Record<OptionalKey, string>>;
+// Standard wording the salesperson has replaced. It is edited on the proposal,
+// not in the form. `proposed_solution_company` is the company name when that
+// text was saved, because the text usually mentions it.
+export const WORDING_KEYS = ["proposed_solution", "proposed_solution_company", "next_steps"] as const;
+type Wording = Partial<Record<(typeof WORDING_KEYS)[number], string>>;
+
+export type Intake = Record<RequiredKey, string> & Partial<Record<OptionalKey, string>> & Wording;
 // The salesperson's name comes from their sign-in, never from the form.
 export const FORM_FIELDS = FIELDS.filter((field) => field.key !== "salesperson_name");
 export type FormIntake = Omit<Intake, "salesperson_name">;

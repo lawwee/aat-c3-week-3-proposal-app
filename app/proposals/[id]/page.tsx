@@ -7,7 +7,7 @@ import { events, sectionVersions } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { latestAttempt } from "@/lib/delivery";
 import { clientEmail, emailSettings } from "@/lib/email";
-import { formatActor, formatDate, formatDateTime, formatStatus } from "@/lib/format";
+import { formatActor, formatDate, formatDateTime, formatReference, formatStatus } from "@/lib/format";
 import { FIELDS, missingFields } from "@/lib/intake-fields";
 import type { SectionKey } from "@/lib/prompt";
 import {
@@ -19,6 +19,7 @@ import {
   describeChange,
   detailKeySchema,
   detailText,
+  formFingerprint,
   proposalFingerprint,
   sectionInputs,
   snapshotFingerprint,
@@ -99,7 +100,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         <Link href={`/proposals/${id}`} className="back">← Cancel</Link>
         <div className="title-row"><h1>Edit proposal for {intake.company_name}</h1></div>
         <ProposalForm
-          action={updateProposal.bind(null, id)}
+          action={updateProposal.bind(null, id, formFingerprint(intake, supportingMaterial))}
           preparedBy={intake.salesperson_name}
           intake={intake}
           supportingMaterial={supportingMaterial}
@@ -275,6 +276,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
           <div className="meta">
             <span className={`badge ${status}`}>{attempt?.unconfirmed ? "Delivery unconfirmed" : formatStatus(status)}</span>
             <span>Created {creator && `by ${creator}, `}{formatDate(createdAt)}</span>
+            <span>Ref {formatReference(id)}</span>
           </div>
         </div>
         {approvedSnapshot && isShared(status) && (

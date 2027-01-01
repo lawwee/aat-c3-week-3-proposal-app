@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { formatDate } from "./format";
-import { FIELDS, type Intake } from "./intake-fields";
+import { FIELDS, FORM_FIELDS, type Intake } from "./intake-fields";
 import { sectionKeySchema, type SectionKey, type Sections } from "./prompt";
 
 export type ProposalDocument = {
@@ -232,6 +232,13 @@ export function submissionProblems(intake: Intake, supportingMaterial: string | 
     ...outdated.map(({ key, changed }) => `${SECTION_LABELS[key]} is out of date (${describeChange(changed)})`),
   ];
 }
+
+// Identifies the details a person saw when they opened the edit page. Wording
+// edited on the proposal is left out, because saving the form keeps it.
+export const formFingerprint = (intake: Intake, supportingMaterial: string | null) =>
+  createHash("sha256")
+    .update(JSON.stringify([FORM_FIELDS.map(({ key }) => intake[key] ?? null), supportingMaterial]))
+    .digest("hex");
 
 // Identifies exactly what a person is looking at, so an action from an old tab
 // cannot apply to a version they have not seen.

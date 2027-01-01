@@ -2,16 +2,17 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { proposals } from "@/db/schema";
+import { formatReference } from "./format";
 import type { ApprovedSnapshot } from "./proposal";
 import type { Status } from "./status";
 
 const SHARED: Status[] = ["approved", "sending", "send_failed", "sent"];
 export const isShared = (status: Status) => SHARED.includes(status);
 
-// The start of the proposal's id keeps names unique when a company has several
-// proposals, even from the same day.
+// The reference keeps names unique when a company has several proposals, even
+// from the same day.
 const pdfName = (id: string, title: string, date: string) =>
-  `${Array.from(title).slice(0, 100).join("").trim()} - ${date} - ${id.slice(0, 6).toUpperCase()}`;
+  `${Array.from(title).slice(0, 100).join("").trim()} - ${date} - ${formatReference(id)}`;
 
 export const clientPath = (token: string) => `/p/${token}`;
 

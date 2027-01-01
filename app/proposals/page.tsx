@@ -1,17 +1,19 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import Link from "next/link";
 import { getDb } from "@/db";
 import { events, proposals } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { formatDate, formatStatus } from "@/lib/format";
+import { latestAttempt } from "@/lib/delivery";
+import { formatDate, formatReference, formatStatus } from "@/lib/format";
 import { listVersion } from "@/lib/version";
 import { LiveUpdates } from "./live-updates";
 
-type Row = { id: string; company: string; status: string; date: Date | null };
+type Row = { id: string; company: string; client: string; status: string; date: Date | null };
 
 const columns = {
   id: proposals.id,
   company: sql<string>`${proposals.intake} ->> 'company_name'`,
+  client: sql<string>`${proposals.intake} ->> 'client_name'`,
   status: proposals.status,
 };
 
@@ -23,6 +25,18 @@ export default async function ProposalsPage() {
     .select({ ...columns, date: proposals.createdAt })
     .from(proposals)
     .orderBy(desc(proposals.createdAt));
+
+  // Sends that need someone to check whether the email went out.
+  const sending = all.filter(({ status }) => status === "sending").map(({ id }) => id);
+  const attempts =
+    sending.length > 0
+      ? await db
+          .select({ id: events.id, type: events.type, createdAt: events.createdAt, proposalId: events.proposalId })
+          .from(events)
+          .where(and(inArray(events.proposalId, sending), inArray(events.type, ["send_started", "send_unconfirmed"])))
+          .orderBy(desc(events.id))
+      : [];
+  const unconfirmed = sending.filter((id) => latestAttempt(attempts.filter(({ proposalId }) => proposalId === id))?.unconfirmed);
 
   const submittedAt = sql`max(${events.createdAt})`.mapWith(events.createdAt);
   const waiting =
@@ -50,12 +64,14 @@ export default async function ProposalsPage() {
           <h2 className="subheading">All proposals</h2>
         </>
       )}
-      <ProposalTable rows={all} dateLabel="Created" empty="No proposals yet." />
+      <ProposalTable rows={all} dateLabel="Created" empty="No proposals yet." unconfirmed={unconfirmed} />
     </main>
   );
 }
 
-function ProposalTable({ rows, dateLabel, empty }: { rows: Row[]; dateLabel: string; empty: string }) {
+type TableProps = { rows: Row[]; dateLabel: string; empty: string; unconfirmed?: string[] };
+
+function ProposalTable({ rows, dateLabel, empty, unconfirmed = [] }: TableProps) {
   return (
     <div className="panel">
       {rows.length === 0 ? (
@@ -68,8 +84,11 @@ function ProposalTable({ rows, dateLabel, empty }: { rows: Row[]; dateLabel: str
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
-                <td><Link href={`/proposals/${row.id}`}>{row.company}</Link></td>
-                <td><span className={`badge ${row.status}`}>{formatStatus(row.status)}</span></td>
+                <td>
+                  <Link href={`/proposals/${row.id}`}>{row.company}</Link>
+                  <div className="hint">{row.client} · Ref {formatReference(row.id)}</div>
+                </td>
+                <td><span className={`badge ${row.status}`}>{unconfirmed.includes(row.id) ? "Delivery unconfirmed" : formatStatus(row.status)}</span></td>
                 <td>{row.date && formatDate(row.date)}</td>
               </tr>
             ))}

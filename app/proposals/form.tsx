@@ -12,9 +12,6 @@ type Props = {
   supportingMaterial?: string | null;
 };
 
-const errorStyle = { color: "#c00" };
-const inputStyle = { display: "block", width: "100%", boxSizing: "border-box", font: "inherit", marginTop: "0.25rem" } as const;
-
 export function ProposalForm({ action, preparedBy, intake, supportingMaterial }: Props) {
   const [state, submit, pending] = useActionState(async (previous: FormState, formData: FormData) => {
     try {
@@ -65,8 +62,8 @@ export function ProposalForm({ action, preparedBy, intake, supportingMaterial }:
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate style={{ display: "grid", gap: "1rem", maxWidth: "40rem" }}>
-      <p style={{ margin: 0, overflowWrap: "anywhere" }}>
+    <form onSubmit={onSubmit} noValidate className="intake-form">
+      <p>
         Prepared by <strong>{preparedBy}</strong>. The client will see this name. Fields marked * are required.
       </p>
 
@@ -79,13 +76,12 @@ export function ProposalForm({ action, preparedBy, intake, supportingMaterial }:
           "aria-required": required,
           "aria-invalid": !!error,
           "aria-describedby": error ? `${key}-error` : undefined,
-          style: inputStyle,
         };
         return (
           <div key={key}>
             <label htmlFor={key}>{label}{required && " *"}</label>
             {type === "textarea" ? <textarea rows={4} {...props} /> : <input type={type} {...props} />}
-            {error && <div id={`${key}-error`} style={errorStyle}>{error}</div>}
+            {error && <div id={`${key}-error`} className="error">{error}</div>}
           </div>
         );
       })}
@@ -99,22 +95,23 @@ export function ProposalForm({ action, preparedBy, intake, supportingMaterial }:
           value={supporting}
           onChange={(event) => setSupporting(event.target.value)}
           aria-describedby="supporting-count"
-          style={inputStyle}
         />
-        <div id="supporting-count" style={supporting.length > SUPPORTING_MAX ? errorStyle : undefined}>
+        <div id="supporting-count" className={supporting.length > SUPPORTING_MAX ? "error" : "hint"}>
           {supporting.length.toLocaleString("en")} / {SUPPORTING_MAX.toLocaleString("en")} characters
         </div>
-        <label>
+        <label className="file">
           Add text from a .txt or .md file:{" "}
           <input type="file" accept=".txt,.md" onChange={onFile} />
         </label>
         {(fileError || state?.errors.supporting_material) && (
-          <div role="alert" style={errorStyle}>{fileError || state?.errors.supporting_material}</div>
+          <div role="alert" className="error">{fileError || state?.errors.supporting_material}</div>
         )}
       </div>
 
-      <button type="submit" disabled={pending}>{pending ? "Saving..." : "Save draft"}</button>
-      <div role="alert" style={{ ...errorStyle, minHeight: "1.5rem" }}>{!pending && state?.message}</div>
+      <div>
+        <button type="submit" className="button" disabled={pending}>{pending ? "Saving..." : "Save draft"}</button>
+      </div>
+      <div role="alert" className="error">{!pending && state?.message}</div>
     </form>
   );
 }

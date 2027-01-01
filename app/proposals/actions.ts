@@ -18,6 +18,7 @@ import {
   currentTexts,
   detailKeySchema,
   detailText,
+  formFingerprint,
   isFlagged,
   proposalFingerprint,
   sectionInputs,
@@ -32,6 +33,8 @@ export type FormState = { message: string; errors: FieldErrors } | null;
 
 const INVALID = "Please fix the highlighted fields.";
 const SAVE_FAILED = "Could not save. Your text is still here; please try again.";
+const DETAILS_CHANGED =
+  "These details changed after you opened this page, so nothing was saved. Your text is still here: copy what you need, then reload the page.";
 const NOT_EDITABLE = "This proposal is locked and can no longer be edited.";
 
 export async function createProposal(_previous: FormState, formData: FormData): Promise<FormState> {
@@ -59,39 +62,41 @@ export async function createProposal(_previous: FormState, formData: FormData): 
   redirect(`/proposals/${id}`);
 }
 
-export async function updateProposal(id: string, _previous: FormState, formData: FormData): Promise<FormState> {
+// `seen` is the fingerprint of the details the form was filled with, so an old
+// page cannot overwrite newer ones.
+export async function updateProposal(id: string, seen: string, _previous: FormState, formData: FormData): Promise<FormState> {
   const user = await requireRole("salesperson");
   if (!z.guid().safeParse(id).success) return { message: NOT_EDITABLE, errors: {} };
   const parsed = parseIntake(formData);
   if (!parsed.ok) return { message: INVALID, errors: parsed.errors };
 
   try {
-    const db = getDb();
-    const canEdit = and(eq(proposals.id, id), inArray(proposals.status, EDITABLE));
-    // The status check is in both statements, so a proposal that has moved on
-    // is not changed and no event is logged for it.
-    const [updated] = await db.batch([
-      db
-        .update(proposals)
-        // Clearing the claim discards a generation that is using the old intake.
-        .set({
-          // Keeps what the form does not show: the creator's name and any
-          // wording edited on the proposal.
-          intake: sql`${JSON.stringify(parsed.intake)}::jsonb || (
-            select jsonb_object_agg(key, value) from jsonb_each(${proposals.intake})
-            where ${inArray(sql`key`, ["salesperson_name", ...WORDING_KEYS])}
-          )`,
-          supportingMaterial: parsed.supportingMaterial,
-          generationStartedAt: null,
-        })
-        .where(canEdit)
-        .returning({ id: proposals.id }),
-      db.execute(sql`
-        insert into ${events} (proposal_id, actor, actor_name, type)
-        select ${proposals.id}, ${user.role}, ${user.name}, 'proposal_updated' from ${proposals} where ${canEdit}
-      `),
-    ]);
-    if (updated.length === 0) return { message: NOT_EDITABLE, errors: {} };
+    const proposal = await loadProposal(id);
+    if (!proposal || !isEditable(proposal.status)) return { message: NOT_EDITABLE, errors: {} };
+    const { intake, supportingMaterial } = proposal;
+    if (formFingerprint(intake, supportingMaterial) !== seen) return { message: DETAILS_CHANGED, errors: {} };
+
+    // Keeps what the form does not show: the creator's name and any wording
+    // edited on the proposal. Keys with no value are left out of the JSON.
+    const kept = Object.fromEntries((["salesperson_name", ...WORDING_KEYS] as const).map((key) => [key, intake[key]]));
+    // One statement: the event is written only if the details were really saved.
+    // Clearing the claim discards a generation that is using the old intake.
+    const saved = await getDb().execute(sql`
+      with changed as (
+        update ${proposals}
+        set intake = ${JSON.stringify({ ...parsed.intake, ...kept })}::jsonb,
+          supporting_material = ${parsed.supportingMaterial}::text,
+          generation_started_at = null
+        where ${and(eq(proposals.id, id), inArray(proposals.status, EDITABLE))}
+          and intake = ${JSON.stringify(intake)}::jsonb
+          and supporting_material is not distinct from ${supportingMaterial}::text
+        returning id
+      )
+      insert into ${events} (proposal_id, actor, actor_name, type)
+      select changed.id, ${user.role}, ${user.name}, 'proposal_updated' from changed
+      returning id
+    `);
+    if (saved.rows.length === 0) return { message: DETAILS_CHANGED, errors: {} };
   } catch (error) {
     console.error(`Updating proposal ${id} failed`, error);
     return { message: SAVE_FAILED, errors: {} };

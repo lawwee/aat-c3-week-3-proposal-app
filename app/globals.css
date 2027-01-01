@@ -129,6 +129,32 @@
 .section-form .hint { margin: 0.375rem 0 0.75rem; font-size: 0.8rem; color: #5f6b76; }
 .section-form [role="alert"]:not(:empty) { margin-top: 0.75rem; }
 
+/* Proposal form */
+.intake-form { display: grid; gap: 1.25rem; max-width: 42rem; }
+.intake-form p { margin: 0; overflow-wrap: anywhere; }
+.intake-form label { font-weight: 600; }
+.intake-form :is(input:not([type="file"]), textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.375rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid #b8c2cc;
+  border-radius: 0.375rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.intake-form :is(input, textarea):hover { border-color: #5f6b76; }
+.intake-form :is(input, textarea)[aria-invalid="true"] { border-color: #c00; }
+.intake-form :is(input, textarea, button):focus-visible { outline: 2px solid #1d4f91; outline-offset: 1px; }
+.intake-form textarea { resize: vertical; }
+.intake-form .file { display: block; margin-top: 0.5rem; font-size: 0.875rem; font-weight: 400; }
+.intake-form .file input { max-width: 100%; font: inherit; }
+.intake-form .error { font-size: 0.875rem; }
+.intake-form > .error { min-height: 1.5rem; }
+
 /* Approval, outdated sections and history */
 .approval { margin-bottom: 1.5rem; }
 .approval [role="alert"]:not(:empty) { margin-top: 0.75rem; }

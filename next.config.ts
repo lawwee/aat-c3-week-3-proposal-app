@@ -7,8 +7,13 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/p/*/pdf": ["./node_modules/@fontsource/noto-sans/files/noto-sans-{latin,latin-ext,vietnamese,greek,cyrillic}-{400,700}-normal.woff"],
   },
-  // Client links are private: keep them out of search engines and referrers.
   headers: async () => [
+    // No other website may show the app inside a frame.
+    {
+      source: "/:path*",
+      headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
+    },
+    // Client links are private: keep them out of search engines and referrers.
     {
       source: "/p/:path*",
       headers: [

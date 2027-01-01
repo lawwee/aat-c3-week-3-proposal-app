@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import { errorReason } from "./errors";
 import type { ApprovedSnapshot } from "./proposal";
@@ -59,8 +60,12 @@ export type SendResult =
   // `message` is for people, `reason` is the technical detail for the log.
   | { outcome: "failed" | "unknown"; message: string; reason: string };
 
+// Made before sending, so it is known even if the result is not. A failure
+// notice names the email by this id.
+export const newMessageId = ({ user }: Settings) => `<${randomUUID()}@${user.split("@").at(-1)}>`;
+
 // Tries once and never retries.
-export async function sendClientEmail(email: ClientEmail, { user, pass }: Settings): Promise<SendResult> {
+export async function sendClientEmail(email: ClientEmail, messageId: string, { user, pass }: Settings): Promise<SendResult> {
   try {
     const transport = nodemailer.createTransport({
       service: "gmail",
@@ -76,6 +81,7 @@ export async function sendClientEmail(email: ClientEmail, { user, pass }: Settin
       to: { name: email.name, address: email.to },
       subject: email.subject,
       text: email.text,
+      messageId,
       signal: AbortSignal.timeout(SEND_LIMIT_MS),
     });
     return { outcome: "sent", messageId: info.messageId };

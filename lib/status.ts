@@ -20,8 +20,8 @@ type Rule = {
   keepSnapshot?: true;
 };
 
-// Every allowed status change. `sending` and `sent` lead only to delivery
-// results, so nothing can edit or reopen those proposals.
+// Every allowed status change. `sending` leads only to delivery results. `sent`
+// is final unless the app finds Gmail's notice that the email bounced.
 const TRANSITIONS = {
   submit: { role: "salesperson", from: EDITABLE, to: "pending_approval", event: "submitted" },
   approve: { role: "approver", from: ["pending_approval"], to: "approved", event: "approved" },
@@ -31,6 +31,7 @@ const TRANSITIONS = {
   start_send: { role: "salesperson", from: ["approved", "send_failed"], to: "sending", event: "send_started", keepSnapshot: true },
   record_sent: { role: "system", from: ["sending"], to: "sent", event: "sent", keepSnapshot: true },
   record_failure: { role: "system", from: ["sending"], to: "send_failed", event: "send_failed", keepSnapshot: true },
+  record_bounce: { role: "salesperson", from: ["sent"], to: "draft", event: "bounced" },
   mark_sent: { role: "salesperson", from: ["sending"], to: "sent", event: "marked_sent", keepSnapshot: true },
   mark_not_sent: { role: "salesperson", from: ["sending"], to: "send_failed", event: "marked_failed", keepSnapshot: true },
 } satisfies Record<string, Rule>;

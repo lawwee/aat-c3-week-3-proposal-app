@@ -36,7 +36,7 @@ import {
   updateProposal,
 } from "../actions";
 import { approveProposal, reopenProposal, requestChanges, submitProposal, withdrawApproval } from "../approval-actions";
-import { markNotSent, markSent, sendProposal } from "../delivery-actions";
+import { checkForBounce, markNotSent, markSent, sendProposal } from "../delivery-actions";
 import { EventHistory } from "../event-history";
 import { ProposalForm } from "../form";
 import { LiveUpdates } from "../live-updates";
@@ -60,6 +60,7 @@ const SENT_BACK: Record<string, string> = {
   changes_requested: "Changes requested",
   approval_withdrawn: "Approval withdrawn",
   reopened: "Reopened for editing",
+  bounced: "Bounced email found",
 };
 
 export default async function ProposalPage({ params, searchParams }: Props) {
@@ -138,7 +139,7 @@ export default async function ProposalPage({ params, searchParams }: Props) {
           )}
         </>
       ) : undefined,
-      hint: "Once it is sent, the proposal cannot be edited or reopened.",
+      hint: "Once it is sent, the proposal cannot be edited or reopened unless the email bounces.",
     });
   }
   if (role === "salesperson" && attempt?.unconfirmed) {
@@ -153,6 +154,14 @@ export default async function ProposalPage({ params, searchParams }: Props) {
         hint: "You will be able to send it again. If the first email did go out, the client will get it twice.",
       },
     );
+  }
+  if (role === "salesperson" && canStart("record_bounce", status)) {
+    actions.push({
+      label: "Check for a bounced email",
+      pendingLabel: "Checking Gmail...",
+      action: checkForBounce.bind(null, id),
+      secondary: true,
+    });
   }
   if (canRevise) {
     actions.push({

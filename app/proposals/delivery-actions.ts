@@ -1,10 +1,14 @@
 "use server";
 
+import { desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { getDb } from "@/db";
+import { events } from "@/db/schema";
 import { requireRole } from "@/lib/auth";
+import { findBounce } from "@/lib/bounce";
 import { isLatestAttempt, isSnapshot, isUnconfirmed, recordUnconfirmed } from "@/lib/delivery";
-import { clientEmail, emailSettings, sendClientEmail } from "@/lib/email";
+import { clientEmail, emailSettings, newMessageId, sendClientEmail } from "@/lib/email";
 import { errorReason } from "@/lib/errors";
 import { snapshotFingerprint } from "@/lib/proposal";
 import { loadProposal } from "@/lib/section-store";
@@ -36,14 +40,15 @@ export async function sendProposal(id: string, fingerprint: string): Promise<str
 
   // Claims the send and records the attempt in one statement. Only one request
   // can win, and without this record nothing is sent.
-  const claim = await applyChange(id, "start_send", user, { unchanged: isSnapshot(snapshot), details: { recipient: email.to } });
+  const messageId = newMessageId(settings);
+  const claim = await applyChange(id, "start_send", user, { unchanged: isSnapshot(snapshot), details: { recipient: email.to, messageId } });
   if ("message" in claim) {
     revalidatePath(`/proposals/${id}`);
     return claim.message === MOVED_ON ? MOVED_ON : "The attempt could not be recorded, so nothing was sent. Reload the page and try again.";
   }
   const attemptId = claim.eventId;
 
-  const result = await sendClientEmail(email, settings);
+  const result = await sendClientEmail(email, messageId, settings);
   if (result.outcome !== "sent") console.error(`Sending proposal ${id}: ${result.outcome}. ${result.reason}`);
 
   let message: string | null = null;
@@ -67,6 +72,53 @@ export async function markSent(id: string, attemptId: number): Promise<string | 
 
 export async function markNotSent(id: string, attemptId: number): Promise<string | null> {
   return resolve(id, attemptId, "mark_not_sent");
+}
+
+// Unlocks a sent proposal, but only if Gmail's own notice says that this exact
+// email could not be delivered. Nobody can unlock it on their word alone.
+export async function checkForBounce(id: string): Promise<string | null> {
+  const user = await requireRole("salesperson");
+  if (!z.guid().safeParse(id).success) return NOT_FOUND;
+  const settings = emailSettings();
+  if ("missing" in settings) return `The inbox cannot be checked. Check these settings: ${settings.missing.join(", ")}.`;
+
+  let proposal, history;
+  try {
+    [proposal, history] = await Promise.all([
+      loadProposal(id),
+      getDb().select().from(events).where(eq(events.proposalId, id)).orderBy(desc(events.id)),
+    ]);
+  } catch (error) {
+    console.error(`Loading proposal ${id} to check for a bounce failed: ${errorReason(error)}`);
+    return "Could not load the proposal, so nothing was changed. Please try again.";
+  }
+  if (!proposal) return NOT_FOUND;
+  if (!canStart("record_bounce", proposal.status)) return MOVED_ON;
+  const attempt = history.find(({ type }) => type === "send_started");
+  // Older attempts stored the id only once Gmail had accepted the email.
+  const messageId = attempt?.details?.messageId ?? history.find(({ type }) => type === "sent")?.details?.messageId;
+  const recipient = attempt?.details?.recipient;
+  if (!attempt || !messageId || !recipient) {
+    return "This email was sent before the app could check for bounces, so it stays as sent.";
+  }
+
+  const result = await findBounce({ messageId, recipient, sentAt: attempt.createdAt }, settings);
+  if (result.outcome === "unavailable") {
+    console.error(`Checking whether proposal ${id} bounced failed. ${result.reason}`);
+    return `${result.message} Nothing was changed.`;
+  }
+  if (result.outcome === "none") {
+    return "Gmail has not reported that this email bounced, so the proposal stays as sent. A notice usually arrives within minutes, but can take up to three days.";
+  }
+  const change = await applyChange(id, "record_bounce", user, {
+    unchanged: isLatestAttempt(id, attempt.id),
+    comment: `Gmail could not deliver the email to ${recipient}. Correct the client's email address with Edit, then submit the proposal for approval again.`,
+    error: result.reason,
+    details: { recipient, messageId },
+  });
+  if ("message" in change) return change.message;
+  revalidatePath(`/proposals/${id}`);
+  return null;
 }
 
 // Settles an unconfirmed attempt after the salesperson has checked Gmail.

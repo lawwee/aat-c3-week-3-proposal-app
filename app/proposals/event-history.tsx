@@ -21,6 +21,8 @@ const EVENT_LABELS: Record<string, string> = {
   send_started: "Sending started",
   sent: "Sent to the client",
   send_failed: "Sending failed",
+  bounced: "Bounced email found",
+  record_bounce_failed: "Saving the bounce failed",
   send_unconfirmed: "Delivery unconfirmed",
   marked_sent: "Marked as sent",
   marked_failed: "Marked as not sent",
